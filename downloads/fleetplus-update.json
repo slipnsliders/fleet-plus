@@ -1,0 +1,40 @@
+{
+"version": "0.2.0",
+"files": [
+{
+"p": "background.js",
+"h": "ba9cc452d234a5a025b50273c24f80dbd849c3663042867059a3bafcd90e09fc",
+"s": 2491
+},
+{
+"p": "core.js",
+"h": "4f840fd679d725fbcf987f43f2d45bb415b982d335a6380c255746f80b18cf32",
+"s": 28499
+},
+{
+"p": "manifest.json",
+"h": "ab927e43a4a69d76d99fb19ab052a0a18619dd9f47a81c310dbb26ab9b0eacc3",
+"s": 778
+},
+{
+"p": "popup.html",
+"h": "44e43f5e59252cc874d2ac09288e1090ca7839b14e675ec11a1d3e5a91f536c9",
+"s": 1201
+},
+{
+"p": "popup.js",
+"h": "6b8248cab07f138e51db8b1d734dcf2cf0c39f3576559d43ea3b8c2d3d8f4af4",
+"s": 946
+},
+{
+"p": "ui.js",
+"h": "46aefa744f3e19979ecfe10fcb31dcf576081b4c4b1fbe8604ce851d8c5e7210",
+"s": 30005
+},
+{
+"p": "updater.js",
+"h": "d505ada6b1a1e5354b54e1006cdd311ede93e5942bd586fba87209182b702fb8",
+"s": 7504
+}
+]
+}

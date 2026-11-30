@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Fleet+ for Kress Fleet",
+  "version": "0.2.0",
+  "description": "Plain-English mowing orders (park for irrigation, events, aerification) that edit and restore Kress Fleet schedules.",
+  "permissions": [
+    "storage",
+    "alarms",
+    "cookies",
+    "downloads",
+    "downloads.ui"
+  ],
+  "host_permissions": [
+    "https://fleet.kress.com/*",
+    "https://raw.githubusercontent.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Fleet+: updates",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://fleet.kress.com/*"
+      ],
+      "js": [
+        "core.js",
+        "ui.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

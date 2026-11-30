@@ -1,0 +1,31 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fleet+ for Kress Fleet</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:720px;margin:0 auto;padding:20px;color:#1b1f1b;background:#f6f7f5;line-height:1.5}
+h1{color:#1f4d2b;margin-bottom:4px}h2{margin-top:28px;color:#1f4d2b}.card{background:#fff;border:1px solid #e1e5df;border-radius:12px;padding:16px;margin:12px 0}
+a.btn{display:inline-block;background:#1f4d2b;color:#fff;text-decoration:none;padding:10px 16px;border-radius:24px;font-weight:700}
+ol li{margin:6px 0}.muted{color:#6b756b;font-size:14px}code{background:#eef1ed;padding:1px 5px;border-radius:4px}
+</style></head><body>
+<h1>Fleet+ for Kress Fleet</h1>
+<div class="muted">Plain-English mowing orders on fleet.kress.com. Uses your own Kress login; nothing is sent anywhere else. Updates itself.</div>
+
+<h2>Phone or iPad</h2>
+<div class="card"><ol>
+<li>Install a userscript app: <b>Userscripts</b> (iPhone/iPad, App Store, then turn it on in Safari → Extensions) or <b>Tampermonkey</b> (Android, in Firefox or Edge).</li>
+<li>Tap <a class="btn" href="https://raw.githubusercontent.com/slipnsliders/fleet-plus/main/downloads/Fleet-Plus.user.js">Install Fleet+</a> and accept the install.</li>
+<li>Open <code>fleet.kress.com</code> and sign in. Tap the green <b>Fleet+</b> button.</li></ol>
+<p class="muted">Updates arrive through the userscript app on their own.</p></div>
+
+<h2>Computer (Chrome or Edge)</h2>
+<div class="card"><ol>
+<li>Download <a class="btn" href="https://github.com/slipnsliders/fleet-plus/raw/main/downloads/Fleet-Plus.zip">Fleet-Plus.zip</a> and unzip it so the folder is <code>Downloads/Fleet-Plus</code>.</li>
+<li>Go to <code>chrome://extensions</code>, turn on <b>Developer mode</b>, click <b>Load unpacked</b> and pick that folder.</li>
+<li>Open fleet.kress.com. The <b>Fleet+</b> button is bottom-right.</li></ol>
+<p class="muted">It checks for new releases every 3 hours and updates itself (keep it in Downloads/Fleet-Plus). While Chrome is open it also sends due park windows and restores schedules when orders end.</p></div>
+
+<h2>What to type</h2>
+<div class="card"><ul>
+<li>Park all mowers 3-6am tonight for irrigation</li><li>Skip mowing tomorrow for aerification</li>
+<li>Park the Target Greens Saturday 8am-2pm for the member-guest</li><li>Park zone 3 Friday for topdressing</li><li>Resume all mowers</li></ul>
+<p class="muted">Fleet+ shows the exact schedule edit and asks before sending. It puts the original schedule back when the window ends, and won't overwrite changes someone made in the Kress app. Sending needs a Fleet commander login; dealer logins can plan only.</p></div>
+</body></html>
