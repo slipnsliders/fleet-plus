@@ -47,10 +47,24 @@ async function tick() {
       fresh.events = [...changed.map((r) => ({ at: new Date().toISOString(), text: `(background) ${r.kind === 'apply' ? 'Applied park window to' : 'Restored schedule on'} ${r.mapName}` })), ...(fresh.events || [])].slice(0, 200);
     }
     await chrome.storage.local.set({ [KEY]: fresh });
+    // Desktop alerts for errors reported in the last 45 minutes (skips old errors found on first run).
+    if (fresh.alerts !== false && self.chrome.notifications) {
+      const recent = added.filter((e) => Date.now() - new Date(e.t) < 45 * 60000);
+      for (const e of recent.slice(0, 5)) {
+        const map = e.m && fleet.maps[e.m];
+        const where = map && e.p ? C.placeName(map, e.p) : null;
+        try {
+          chrome.notifications.create('fp-' + e.k, {
+            type: 'basic', iconUrl: 'icon128.png', priority: 2,
+            title: `${e.n}: ${C.ERROR_HINT[e.c] || 'error ' + e.c}`,
+            message: [where, map && map.name].filter(Boolean).join(' · ') || 'Open Fleet+ for details',
+          });
+        } catch (err) { /* notifications blocked */ }
+      }
+    }
     const errNow = fleet.mowers.filter((m) => m.errorCode).length;
     chrome.action.setBadgeText({ text: bad.length ? '!' : errNow ? String(errNow) : '' });
     chrome.action.setBadgeBackgroundColor({ color: '#c0392b' });
-    void added;
   } finally {
     await chrome.storage.local.remove(LK);
   }
@@ -59,3 +73,16 @@ async function tick() {
 chrome.runtime.onInstalled.addListener(() => chrome.alarms.create('fleetplus', { periodInMinutes: 10, delayInMinutes: 1 }));
 chrome.runtime.onStartup.addListener(() => chrome.alarms.create('fleetplus', { periodInMinutes: 10, delayInMinutes: 1 }));
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'fleetplus') tick(); });
+
+// Alerts are an optional permission (turned on from the toolbar pop-up), so updates never need a new permission prompt.
+function hookNotifications() {
+  if (!chrome.notifications || hookNotifications.done) return;
+  hookNotifications.done = true;
+  chrome.notifications.onClicked.addListener((id) => {
+    if (!id.startsWith('fp-')) return;
+    chrome.tabs.create({ url: 'https://fleet.kress.com/home' });
+    chrome.notifications.clear(id);
+  });
+}
+hookNotifications();
+chrome.permissions.onAdded.addListener(hookNotifications);

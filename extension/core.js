@@ -1,4 +1,4 @@
-/* Fleet+ core — v0.3.0
+/* Fleet+ core — v0.4.0
  * Pure logic + Kress API engine. No DOM. Loaded by:
  *   - the extension content script (before ui.js)
  *   - the extension background worker (importScripts)
@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.3.0';
+  const VERSION = '0.4.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -154,6 +154,33 @@
   }
   const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+  const DAY_RE = '(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)';
+  const dayIdx = (w) => ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(w.slice(0, 3));
+  /** "every Tuesday", "weekdays", "daily", "on Mondays and Thursdays" → { days:[0-6], until } */
+  function findRepeat(t, now) {
+    let days = null; let m;
+    if (/\b(every ?day|daily|each day|nightly|every night|every morning|every evening)\b/.test(t)) days = [0, 1, 2, 3, 4, 5, 6];
+    else if (/\b(weekdays|every weekday|monday ?(-|–|to|through|thru) ?friday|mon ?(-|–) ?fri)\b/.test(t)) days = [1, 2, 3, 4, 5];
+    else if (/\b(weekends|every weekend)\b/.test(t)) days = [0, 6];
+    else if ((m = t.match(new RegExp(`\\b(?:every|each)\\s+(${DAY_RE}[a-z]*(?:\\s*(?:,|and|&|\\/|\\+)\\s*${DAY_RE}[a-z]*)*)`)))) {
+      days = (m[1].match(new RegExp(DAY_RE, 'g')) || []).map(dayIdx);
+    } else {
+      const plural = t.match(new RegExp(`\\b${DAY_RE}[a-z]*days\\b`, 'g'));
+      if (plural) days = plural.map(dayIdx);
+    }
+    if (!days || !days.length) return null;
+    let until = null;
+    const u = t.match(new RegExp(`\\b(?:until|through|thru|till)\\s+((\\d{1,2})\\/(\\d{1,2})(?:\\/(\\d{2,4}))?|(${MONTHS.join('|')})[a-z]*\\.?\\s+(\\d{1,2}))\\b`));
+    if (u) {
+      let d;
+      if (u[2]) { let y = u[4] ? Number(u[4]) : now.getFullYear(); if (y < 100) y += 2000; d = new Date(y, Number(u[2]) - 1, Number(u[3])); }
+      else d = new Date(now.getFullYear(), MONTHS.indexOf(u[5]), Number(u[6]));
+      if (d < startOfDay(now)) d = new Date(d.getFullYear() + 1, d.getMonth(), d.getDate());
+      until = addDays(d, 1).toISOString(); // through the end of that day
+    }
+    return { days: [...new Set(days)].sort(), until };
+  }
+
   /**
    * Parse a plain-English order.
    * ctx: { names:[mower names], models:[codes], owners:[{id,name}], zones:[{name, ids:[n]}] }
@@ -186,6 +213,16 @@
     }
     if (!targets.names.length && !targets.models.length && !targets.owners.length) targets.all = true;
 
+    const rp = action === 'park' ? findRepeat(t, now) : null;
+    if (rp) {
+      const tr0 = findTimeRange(t.replace(/\b(?:until|through|thru|till)\s+(\d{1,2}\/\d{1,2}(\/\d{2,4})?)/, ''));
+      const sMin = tr0 && tr0.s != null ? tr0.s : 0; const eMin = tr0 ? tr0.e : 1440;
+      const repeat = { days: rp.days, s: sMin, e: eMin === 0 ? 1440 : eMin, until: rp.until };
+      const first = nextOccurrence(repeat, now);
+      if (!first) return { raw: raw.trim(), action, category, reason: reason || null, targets, start: now.toISOString(), end: now.toISOString(), repeat, notes: ['The repeat ends before it starts. Check the “until” date.'], understood: false };
+      notes.push(`Repeats ${repeatText(repeat)}. Each time, Fleet+ parks the mowers and puts the schedule back afterward.`);
+      return { raw: raw.trim(), action, category, reason: reason || null, targets, start: first.s.toISOString(), end: first.e.toISOString(), repeat, notes, understood: true };
+    }
     const tr = findTimeRange(t); const dt = findDate(t, now); const dur = findDuration(t);
     let start; let end; let day = dt ? dt.day : startOfDay(now);
     if (dur && dur.weekend) {
@@ -281,25 +318,61 @@
     return out;
   }
 
+  /** Zone ids an order targets on this mower's own map. Named zones are matched by name (ids differ between maps). */
+  function zoneIdsFor(order, m) {
+    const tg = order.targets;
+    if (tg.zoneNames && tg.zoneNames.length) return (m.zones || []).filter((z) => tg.zoneNames.includes(z.name)).map((z) => z.id);
+    return tg.zones || [];
+  }
   function matchMowers(order, mowers) {
     const tg = order.targets;
     return mowers.filter((m) => {
       if (order.scopeOwner && String(m.owner) !== String(order.scopeOwner)) return false;
+      if (tg.zoneNames && tg.zoneNames.length && !zoneIdsFor(order, m).length) return false; // named zone isn't on this mower's map
       if (tg.all) return true;
       return tg.names.includes(m.name) || tg.models.includes(m.model) || tg.owners.includes(m.owner);
     });
   }
 
-  function planOrder(order, mowers) {
-    const ws = new Date(order.start); const we = new Date(order.end);
+  /** Concrete windows of a repeat rule that overlap [from, to). */
+  function repeatWindows(r, from, to, firstDay) {
+    const out = []; const until = r.until ? new Date(r.until) : null;
+    for (let d = addDays(startOfDay(from), -1); d < to; d = addDays(d, 1)) {
+      if (!r.days.includes(d.getDay())) continue;
+      if (firstDay && d < firstDay) continue;
+      const s = atMinutes(d, r.s); const e = r.e > r.s ? atMinutes(d, r.e) : atMinutes(addDays(d, 1), r.e);
+      if (until && s >= until) continue;
+      if (e > from && s < to) out.push({ s, e });
+    }
+    return out;
+  }
+  function nextOccurrence(r, now) { return repeatWindows(r, now, addDays(now, 8))[0] || null; }
+  /** Every park window of an order that overlaps [from, to). */
+  function orderWindows(o, from, to) {
+    if (o.repeat) return repeatWindows(o.repeat, from, to, startOfDay(new Date(o.start)));
+    const s = new Date(o.start); const e = new Date(o.end);
+    return e > from && s < to ? [{ s, e }] : [];
+  }
+  function repeatText(r) {
+    const d = r.days.slice().sort().join(',');
+    const days = d === '0,1,2,3,4,5,6' ? 'every day' : d === '1,2,3,4,5' ? 'every weekday' : d === '0,6' ? 'every weekend day' : 'every ' + r.days.map((x) => DAYNAMES[x]).join('/');
+    const time = r.s === 0 && r.e === 1440 ? 'all day' : `${minToClock(r.s)}–${minToClock(r.e)}`;
+    return `${days} ${time}${r.until ? ' until ' + addDays(new Date(r.until), -1).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''}`;
+  }
+
+  function planOrder(order, mowers, now = new Date()) {
+    const wins = order.repeat ? orderWindows(order, now, addDays(now, 7)) : [{ s: new Date(order.start), e: new Date(order.end) }];
     const rows = matchMowers(order, mowers).map((m) => {
-      const conflicts = [];
-      for (const sl of m.slots) {
-        if (!sl.enabled) continue;
-        if (order.targets.zones.length && sl.zones.length && !sl.zones.some((z) => order.targets.zones.includes(z))) continue;
-        for (const o of occurrences(sl, ws, we)) {
-          const ov = Math.round((Math.min(o.b, we) - Math.max(o.a, ws)) / 60000);
-          conflicts.push({ slot: sl, from: o.a, to: o.b, overlapMin: ov });
+      const conflicts = []; const zs = zoneIdsFor(order, m);
+      for (const w of wins) {
+        const ws = w.s; const we = w.e;
+        for (const sl of m.slots) {
+          if (!sl.enabled) continue;
+          if (zs.length && sl.zones.length && !sl.zones.some((z) => zs.includes(z))) continue;
+          for (const o of occurrences(sl, ws, we)) {
+            const ov = Math.round((Math.min(o.b, we) - Math.max(o.a, ws)) / 60000);
+            conflicts.push({ slot: sl, from: o.a, to: o.b, overlapMin: ov });
+          }
         }
       }
       return { mower: m, conflicts, minutesBlocked: conflicts.reduce((a, c) => a + c.overlapMin, 0) };
@@ -349,6 +422,10 @@
 
   function orderStatus(o, now = new Date()) {
     if (o.cancelled) return 'cancelled';
+    if (o.repeat) {
+      if (o.repeat.until && now >= new Date(o.repeat.until)) return 'done';
+      return orderWindows(o, now, new Date(now.getTime() + 1)).length ? 'active' : 'upcoming';
+    }
     if (now < new Date(o.start)) return 'upcoming';
     if (now < new Date(o.end)) return 'active';
     return 'done';
@@ -357,7 +434,8 @@
     const t = o.targets;
     const who = t.all ? 'all mowers' : [...t.names, ...t.models].join(', ') || 'selected mowers';
     const zones = t.zoneNames && t.zoneNames.length ? ` (${t.zoneNames.join(', ')})` : t.zones.length ? ` (zone ${t.zones.join(', ')})` : '';
-    return `${o.action === 'resume' ? 'RESUME' : 'PARK'} ${who}${zones} · ${fmtWindow(new Date(o.start), new Date(o.end))}${o.reason ? ' · ' + o.reason : ''}`;
+    const when = o.repeat ? repeatText(o.repeat) : fmtWindow(new Date(o.start), new Date(o.end));
+    return `${o.action === 'resume' ? 'RESUME' : 'PARK'} ${who}${zones} · ${when}${o.reason ? ' · ' + o.reason : ''}`;
   }
 
   // ---------- Kress API ----------
@@ -491,6 +569,44 @@
     return best ? `edge of ${best.name}` : null;
   }
 
+  // ---------- weather ----------
+  /**
+   * Summarize an Open-Meteo hourly forecast (°F, in, mph; local times) for the next 24 h and suggest park orders.
+   * Frost: any hour ≤ 32°F; park until an hour after it ends (frost delay). Heavy rain: ≥ 0.10 in/h. Wind: gusts ≥ 40 mph (info).
+   */
+  function weatherOutlook(h, now = new Date()) {
+    if (!h || !h.time || !h.time.length) return null;
+    const rows = h.time.map((t, i) => ({ t: new Date(t), temp: h.temperature_2m[i], rain: (h.precipitation || [])[i] || 0, gust: (h.wind_gusts_10m || [])[i] || 0 }))
+      .filter((r) => r.t >= new Date(now.getTime() - 3600000));
+    const day = rows.filter((r) => r.t < new Date(now.getTime() + 24 * 3600000));
+    if (!day.length) return null;
+    const look = rows.filter((r) => r.t < new Date(now.getTime() + 36 * 3600000));
+    const runs = (pred) => { const out = []; let cur = null; for (const r of look) { if (pred(r)) { if (!cur) { cur = { s: r.t, e: null, rows: [] }; out.push(cur); } cur.e = r.t; cur.rows.push(r); } else cur = null; } return out; };
+    const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
+    const clock = (d) => fmtTime(d);
+    const suggestions = [];
+    for (const r of runs((x) => x.temp != null && x.temp <= 32)) {
+      const end = new Date(r.e.getTime() + 2 * 3600000); // last frost hour + 1 h, plus an hour to burn off
+      const low = Math.round(Math.min(...r.rows.map((x) => x.temp)));
+      suggestions.push({ kind: 'frost', detail: `Frost ${fmtDay(r.s)} ${clock(r.s)}–${clock(new Date(r.e.getTime() + 3600000))}, low ${low}°F`, order: `Park all mowers ${md(r.s)} ${clock(r.s)}-${clock(end)} for frost`, start: r.s, end });
+    }
+    for (const r of runs((x) => x.rain >= 0.1)) {
+      const end = new Date(r.e.getTime() + 3600000);
+      const tot = r.rows.reduce((a, x) => a + x.rain, 0);
+      suggestions.push({ kind: 'rain', detail: `Heavy rain ${fmtDay(r.s)} ${clock(r.s)}–${clock(end)}, ${tot.toFixed(2)} in`, order: `Park all mowers ${md(r.s)} ${clock(r.s)}-${clock(end)} for heavy rain`, start: r.s, end });
+    }
+    for (const r of runs((x) => x.gust >= 40)) {
+      suggestions.push({ kind: 'wind', detail: `Gusts to ${Math.round(Math.max(...r.rows.map((x) => x.gust)))} mph ${fmtDay(r.s)} ${clock(r.s)}–${clock(new Date(r.e.getTime() + 3600000))}`, order: null, start: r.s });
+    }
+    suggestions.sort((a, b) => a.start - b.start);
+    const temps = day.map((r) => r.temp).filter((x) => x != null);
+    return {
+      low: Math.round(Math.min(...temps)), high: Math.round(Math.max(...temps)),
+      rain: day.reduce((a, r) => a + r.rain, 0), gust: Math.round(Math.max(...day.map((r) => r.gust))),
+      frostHours: day.filter((r) => r.temp != null && r.temp <= 32).length, suggestions,
+    };
+  }
+
   // ---------- stuck history ----------
   /**
    * Record current errors into state.history (one event per mower per reported error time).
@@ -561,13 +677,14 @@
     const byMap = {};
     for (const o of orders) {
       if (!o.apply || o.cancelled || o.action !== 'park') continue;
-      const s = new Date(o.start); const e = new Date(o.end);
-      if (e <= now || s >= horizon) continue;
-      for (const m of matchMowers(o, fleet.mowers)) {
-        if (!m.map) continue;
-        (byMap[m.map] = byMap[m.map] || {});
-        const w = (byMap[m.map][o.id] = byMap[m.map][o.id] || { orderId: o.id, start: s, end: e, uuids: [], zones: o.targets.zones || [] });
-        w.uuids.push(m.uuid);
+      for (const win of orderWindows(o, now, horizon)) {
+        const wk = o.id + '@' + win.s.toISOString();
+        for (const m of matchMowers(o, fleet.mowers)) {
+          if (!m.map) continue;
+          (byMap[m.map] = byMap[m.map] || {});
+          const w = (byMap[m.map][wk] = byMap[m.map][wk] || { orderId: o.id, start: win.s, end: win.e, uuids: [], zones: zoneIdsFor(o, m) });
+          w.uuids.push(m.uuid);
+        }
       }
     }
     const out = {};
@@ -611,12 +728,12 @@
       const baseline = ms ? ms.baseline : current;
       const desired = scheduleBody(carveSchedule(baseline, windows));
       const kind = sameSchedule(desired, current) ? 'unchanged' : 'apply';
-      results.push({ key, mapName: map.name, kind, before: current, after: desired, orderIds: windows.map((w) => w.orderId) });
+      results.push({ key, mapName: map.name, kind, before: current, after: desired, orderIds: [...new Set(windows.map((w) => w.orderId))] });
       if (!dryRun) {
         if (kind === 'apply') await api.put(path + '/schedule', desired);
         let written = desired;
         try { written = (await api.get(path)).data.schedule || desired; } catch (e) { /* keep desired */ }
-        state.maps[key] = { baseline: scheduleBody(baseline), lastWritten: written, conflict: null, orderIds: windows.map((w) => w.orderId), mapName: map.name, updated: now.toISOString() };
+        state.maps[key] = { baseline: scheduleBody(baseline), lastWritten: written, conflict: null, orderIds: [...new Set(windows.map((w) => w.orderId))], mapName: map.name, updated: now.toISOString() };
       }
     }
     return results;
@@ -637,10 +754,10 @@
   }
 
   const core = {
-    VERSION, LOOKAHEAD_DAYS, parseOrder, planOrder, matchMowers, carveSchedule, occurrences, normalizeMower, fromMapSlot, fromDeviceSlot,
+    VERSION, LOOKAHEAD_DAYS, orderWindows, repeatText, nextOccurrence, parseOrder, planOrder, matchMowers, carveSchedule, occurrences, normalizeMower, fromMapSlot, fromDeviceSlot,
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
-    makeApi, loadFleet, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, STUCK_CODES, statusText, statusKind,
-    recordSnapshot, mergeHistory, clusterStuck, placeName, distM, inShape, pool,
+    makeApi, loadFleet, zoneIdsFor, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, STUCK_CODES, statusText, statusKind,
+    recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   else G.FleetPlusCore = core;

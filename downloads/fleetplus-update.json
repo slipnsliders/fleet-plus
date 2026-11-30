@@ -1,35 +1,45 @@
 {
-"version": "0.3.0",
+"version": "0.4.0",
 "files": [
 {
 "p": "background.js",
-"h": "14d3dc2ac1fda89a20e0199f362986361aed02ed25b43905150a277ac27eab26",
-"s": 3169
+"h": "fb6dfee5bb4ca875cca0e9be5b34f3abd5b200fc07842d347a07418d3e456932",
+"s": 4475
 },
 {
 "p": "core.js",
-"h": "efaa2c0f8e170fb16c02fefb56f0d578c29f113de195d5448ebf27ac093cb025",
-"s": 37082
+"h": "b7744feca6c47fe0b062e65ddbdc3b1f14495b064e26519fa56362dd974ad332",
+"s": 45068
+},
+{
+"p": "icon128.png",
+"h": "c222ef54e340d4444fd3e972efe9a4411c5fd23588986c736760d8f8f6f370de",
+"s": 716
+},
+{
+"p": "icon48.png",
+"h": "6106d2e81282b2b0ba773e30ad2d9191fa8040c0642b5c4271c5f8209134358e",
+"s": 315
 },
 {
 "p": "manifest.json",
-"h": "1faf30f4fcd040fa14f2f458b71a80452aea6881acf43b04e3051772aaca7f4e",
-"s": 778
+"h": "8986976561d1fc2821306d8bdf227c52f1d7c5f9031f8e70ddd1f3cdebb9066e",
+"s": 980
 },
 {
 "p": "popup.html",
-"h": "44e43f5e59252cc874d2ac09288e1090ca7839b14e675ec11a1d3e5a91f536c9",
-"s": 1201
+"h": "1ae979c134e89c5bea497beeb7b7e9c7d1e737601499c2a5cda0877262314a9c",
+"s": 1351
 },
 {
 "p": "popup.js",
-"h": "6b8248cab07f138e51db8b1d734dcf2cf0c39f3576559d43ea3b8c2d3d8f4af4",
-"s": 946
+"h": "cb13c4a486dd52f7ced7535c414f5291988f73691ca39af9fed47aecb9aa13d7",
+"s": 1533
 },
 {
 "p": "ui.js",
-"h": "c7a067951cb3897a1d61ec92aa3755417080fac47adfd8801237ce3b923f4b5e",
-"s": 57962
+"h": "d0c0ebc4ee2061febe59134d174f325fc56c2e990a4212e02eb0a114499760ab",
+"s": 69554
 },
 {
 "p": "updater.js",

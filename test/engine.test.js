@@ -97,3 +97,90 @@ console.log('carve ok');
   assert.ok(/Range 2: 3× stuck \(wheel motor blocked ×2, trapped ×1\) at Target Greens \(GTC Range\); mostly early morning/.test(cl[0].pattern), cl[0].pattern);
   console.log('stuck ok:', cl[0].pattern, '|', cl[1].pattern);
 })();
+
+// ---- recurring orders
+(async () => {
+  const now = new Date(2026, 10, 30, 8, 30); // Mon
+  const ctx = { names: ['Pepe', 'Bob'] };
+  let o = C.parseOrder('Park mowers every Tuesday 5-7am for hand watering', now, ctx);
+  assert.deepEqual(o.repeat.days, [2]); assert.equal(o.repeat.s, 300); assert.equal(o.repeat.e, 420);
+  assert.equal(C.fmtWindow(new Date(o.start), new Date(o.end)), 'Tue, Dec 1 5am–7am');
+  assert.equal(C.orderSummary(o), 'PARK all mowers · every Tue 5am–7am · hand watering');
+  o = C.parseOrder('no mowing weekdays 6-8am for syringing until 12/18', now, ctx);
+  assert.deepEqual(o.repeat.days, [1, 2, 3, 4, 5]); assert.ok(o.repeat.until);
+  assert.ok(/every weekday 6am–8am until Dec 18/.test(C.orderSummary(o)), C.orderSummary(o));
+  o = C.parseOrder('park Pepe on Mondays and Thursdays for spraying', now, ctx);
+  assert.deepEqual(o.repeat.days, [1, 4]); assert.equal(o.repeat.s, 0); assert.equal(o.repeat.e, 1440);
+  o = C.parseOrder('park everything tonight for irrigation', now, ctx); assert.ok(!o.repeat);
+  o = C.parseOrder('Hold mowers Saturday 7am-2pm for the member-guest', now, ctx); assert.ok(!o.repeat);
+  o = C.parseOrder('park all mowers every night 10pm-2am for irrigation', now, ctx);
+  assert.equal(C.orderWindows(o, now, new Date(2026, 11, 3)).length, 3); // Mon, Tue, Wed nights
+  // statuses
+  const tue = C.parseOrder('Park mowers every Tuesday 5-7am', now, ctx);
+  assert.equal(C.orderStatus(tue, now), 'upcoming');
+  assert.equal(C.orderStatus(tue, new Date(2026, 11, 1, 6)), 'active');
+  assert.equal(C.orderStatus(tue, new Date(2026, 11, 2, 6)), 'upcoming');
+
+  // engine: weekly cycle apply → restore → re-apply next week
+  const slot = (day, h, dur, zones, pi = 'A') => ({ enabled: true, product_item: pi, day, starts_at: h * 3600, duration: dur * 3600, zones, zones_type: 'mowing', operations: [1], zones_ordered: false, border_cut: false });
+  const base = { exclude_nights: false, temperature_threshold_low: null, slots: [slot(2, 4, 6, [1])] }; // Tue 4-10am
+  let server = JSON.parse(JSON.stringify(base)); let puts = 0;
+  const api = { get: async () => ({ data: { schedule: JSON.parse(JSON.stringify(server)) } }), put: async (p, b) => { puts++; server = JSON.parse(JSON.stringify(b)); } };
+  const key = '1|2|M';
+  const fleet = { mowers: [{ uuid: 'A', name: 'Pepe', model: 'KR236', owner: 1, map: key, slots: [] }], maps: { [key]: { key, uid: 1, lid: 2, id: 'M', name: 'Casa', mowers: ['A'] } } };
+  const st = { orders: [Object.assign(tue, { id: 'r1', apply: true })], maps: {} };
+  await C.reconcile({ api, fleet, state: st, now });
+  assert.deepEqual(server.slots.map((x) => [x.starts_at / 3600, x.duration / 3600]), [[4, 1], [7, 3]]);
+  await C.reconcile({ api, fleet, state: st, now: new Date(2026, 11, 1, 8) }); // after Tue window, next Tue 7 days out
+  assert.ok(C.sameSchedule(server, base));
+  await C.reconcile({ api, fleet, state: st, now: new Date(2026, 11, 3, 9) }); // Thu: next Tue within 6 days → re-apply
+  assert.deepEqual(server.slots.map((x) => [x.starts_at / 3600, x.duration / 3600]), [[4, 1], [7, 3]]);
+  assert.equal(puts, 3);
+  // plan shows the next occurrence's conflicts
+  const plan = C.planOrder(tue, [{ uuid: 'A', name: 'Pepe', model: 'KR236', owner: 1, map: key, slots: [C.fromMapSlot(slot(2, 4, 6, [1]))] }], now);
+  assert.equal(plan.minutesBlocked, 120);
+  console.log('recurring ok');
+})().catch((e) => { console.error(e); process.exit(1); });
+
+// ---- weather suggestions → parseable orders
+(() => {
+  const now = new Date(2026, 10, 30, 14, 0); // Mon 2pm
+  const time = []; const temp = []; const rain = []; const gust = [];
+  for (let i = 0; i < 72; i++) {
+    const t = new Date(2026, 10, 30, 0, 0); t.setHours(i);
+    const p = (n) => String(n).padStart(2, '0');
+    time.push(`${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}T${p(t.getHours())}:00`);
+    const h = t.getHours();
+    temp.push(h >= 1 && h <= 7 && t.getDate() === 1 ? 28 : 40); // frost Tue 1am–7am
+    rain.push(t.getDate() === 1 && h >= 15 && h <= 16 ? 0.15 : 0); // heavy rain Tue 3–5pm
+    gust.push(t.getDate() === 1 && h === 12 ? 45 : 10);
+  }
+  const w = C.weatherOutlook({ time, temperature_2m: temp, precipitation: rain, wind_gusts_10m: gust }, now);
+  assert.equal(w.low, 28); assert.equal(w.frostHours, 7);
+  assert.deepEqual(w.suggestions.map((s) => s.kind), ['frost', 'wind', 'rain']); assert.equal(w.suggestions[2].order, 'Park all mowers 12/1 3pm-5pm for heavy rain');
+  const frost = w.suggestions[0];
+  assert.equal(frost.order, 'Park all mowers 12/1 1am-9am for frost');
+  const o = C.parseOrder(frost.order, now, {});
+  assert.equal(C.fmtWindow(new Date(o.start), new Date(o.end)), 'Tue, Dec 1 1am–9am'); assert.equal(o.reason, 'frost');
+  console.log('weather ok:', w.suggestions.map((s) => s.detail).join(' | '));
+})();
+
+// ---- named zones are per map (ids repeat across maps)
+(async () => {
+  const now = new Date(2026, 10, 30, 8, 30);
+  const mk = (uuid, map, zones) => ({ uuid, name: uuid, model: 'KR236', owner: 1, map, zones, slots: [] });
+  const m1 = mk('A', 'K1', [{ id: 3, name: 'Target Greens' }, { id: 1, name: 'Tee' }]);
+  const m2 = mk('C', 'K2', [{ id: 3, name: 'Fairway 7' }]);
+  const o = C.parseOrder('park the Target Greens tomorrow for topdressing', now, { zones: [{ name: 'Target Greens', ids: [3] }, { name: 'Fairway 7', ids: [3] }] });
+  assert.deepEqual(o.targets.zoneNames, ['Target Greens']);
+  assert.deepEqual(C.matchMowers(o, [m1, m2]).map((m) => m.uuid), ['A']);
+  const slot = (day, pi, z) => ({ enabled: true, product_item: pi, day, starts_at: 0, duration: 86400, zones: z, zones_type: 'mowing', operations: [1], zones_ordered: false, border_cut: false });
+  const servers = { K1: { slots: [slot(2, 'A', [1, 3])] }, K2: { slots: [slot(2, 'C', [3])] } };
+  const api = { get: async (p) => ({ data: { schedule: JSON.parse(JSON.stringify(servers[p.split('/').pop()])) } }), put: async (p, b) => { servers[p.split('/').slice(-2)[0]] = b; } };
+  const fleet = { mowers: [m1, m2], maps: { K1: { key: 'K1', uid: 1, lid: 1, id: 'K1', name: 'Range', mowers: ['A'] }, K2: { key: 'K2', uid: 1, lid: 2, id: 'K2', name: 'Hole 7', mowers: ['C'] } } };
+  const r = await C.reconcile({ api, fleet, state: { orders: [Object.assign(o, { id: 'z', apply: true })], maps: {} }, now });
+  assert.deepEqual(r.map((x) => x.kind), ['apply']); // only Range map touched
+  assert.deepEqual(servers.K2.slots[0].zones, [3]); assert.equal(servers.K2.slots[0].duration, 86400);
+  assert.deepEqual(servers.K1.slots.map((x) => x.zones.join('/')), ['1']); // Target Greens (3) carved out for the whole day, Tee kept
+  console.log('zones-per-map ok');
+})().catch((e) => { console.error(e); process.exit(1); });

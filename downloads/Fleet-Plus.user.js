@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fleet+ for Kress Fleet
 // @namespace    slipnsliders.fleetplus
-// @version      0.3.0
+// @version      0.4.0
 // @description  Plain-English mowing orders for Kress Fleet: park mowers for irrigation, events, aerification; edits the map schedule and puts it back when the window ends. Updates itself.
 // @match        https://fleet.kress.com/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
 // ==/UserScript==
 (function (G) {
   'use strict';
-  const VERSION = '0.3.0';
+  const VERSION = '0.4.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -152,6 +152,33 @@
   }
   const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+  const DAY_RE = '(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)';
+  const dayIdx = (w) => ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(w.slice(0, 3));
+  /** "every Tuesday", "weekdays", "daily", "on Mondays and Thursdays" → { days:[0-6], until } */
+  function findRepeat(t, now) {
+    let days = null; let m;
+    if (/\b(every ?day|daily|each day|nightly|every night|every morning|every evening)\b/.test(t)) days = [0, 1, 2, 3, 4, 5, 6];
+    else if (/\b(weekdays|every weekday|monday ?(-|–|to|through|thru) ?friday|mon ?(-|–) ?fri)\b/.test(t)) days = [1, 2, 3, 4, 5];
+    else if (/\b(weekends|every weekend)\b/.test(t)) days = [0, 6];
+    else if ((m = t.match(new RegExp(`\\b(?:every|each)\\s+(${DAY_RE}[a-z]*(?:\\s*(?:,|and|&|\\/|\\+)\\s*${DAY_RE}[a-z]*)*)`)))) {
+      days = (m[1].match(new RegExp(DAY_RE, 'g')) || []).map(dayIdx);
+    } else {
+      const plural = t.match(new RegExp(`\\b${DAY_RE}[a-z]*days\\b`, 'g'));
+      if (plural) days = plural.map(dayIdx);
+    }
+    if (!days || !days.length) return null;
+    let until = null;
+    const u = t.match(new RegExp(`\\b(?:until|through|thru|till)\\s+((\\d{1,2})\\/(\\d{1,2})(?:\\/(\\d{2,4}))?|(${MONTHS.join('|')})[a-z]*\\.?\\s+(\\d{1,2}))\\b`));
+    if (u) {
+      let d;
+      if (u[2]) { let y = u[4] ? Number(u[4]) : now.getFullYear(); if (y < 100) y += 2000; d = new Date(y, Number(u[2]) - 1, Number(u[3])); }
+      else d = new Date(now.getFullYear(), MONTHS.indexOf(u[5]), Number(u[6]));
+      if (d < startOfDay(now)) d = new Date(d.getFullYear() + 1, d.getMonth(), d.getDate());
+      until = addDays(d, 1).toISOString(); // through the end of that day
+    }
+    return { days: [...new Set(days)].sort(), until };
+  }
+
   /**
    * Parse a plain-English order.
    * ctx: { names:[mower names], models:[codes], owners:[{id,name}], zones:[{name, ids:[n]}] }
@@ -184,6 +211,16 @@
     }
     if (!targets.names.length && !targets.models.length && !targets.owners.length) targets.all = true;
 
+    const rp = action === 'park' ? findRepeat(t, now) : null;
+    if (rp) {
+      const tr0 = findTimeRange(t.replace(/\b(?:until|through|thru|till)\s+(\d{1,2}\/\d{1,2}(\/\d{2,4})?)/, ''));
+      const sMin = tr0 && tr0.s != null ? tr0.s : 0; const eMin = tr0 ? tr0.e : 1440;
+      const repeat = { days: rp.days, s: sMin, e: eMin === 0 ? 1440 : eMin, until: rp.until };
+      const first = nextOccurrence(repeat, now);
+      if (!first) return { raw: raw.trim(), action, category, reason: reason || null, targets, start: now.toISOString(), end: now.toISOString(), repeat, notes: ['The repeat ends before it starts. Check the “until” date.'], understood: false };
+      notes.push(`Repeats ${repeatText(repeat)}. Each time, Fleet+ parks the mowers and puts the schedule back afterward.`);
+      return { raw: raw.trim(), action, category, reason: reason || null, targets, start: first.s.toISOString(), end: first.e.toISOString(), repeat, notes, understood: true };
+    }
     const tr = findTimeRange(t); const dt = findDate(t, now); const dur = findDuration(t);
     let start; let end; let day = dt ? dt.day : startOfDay(now);
     if (dur && dur.weekend) {
@@ -279,25 +316,61 @@
     return out;
   }
 
+  /** Zone ids an order targets on this mower's own map. Named zones are matched by name (ids differ between maps). */
+  function zoneIdsFor(order, m) {
+    const tg = order.targets;
+    if (tg.zoneNames && tg.zoneNames.length) return (m.zones || []).filter((z) => tg.zoneNames.includes(z.name)).map((z) => z.id);
+    return tg.zones || [];
+  }
   function matchMowers(order, mowers) {
     const tg = order.targets;
     return mowers.filter((m) => {
       if (order.scopeOwner && String(m.owner) !== String(order.scopeOwner)) return false;
+      if (tg.zoneNames && tg.zoneNames.length && !zoneIdsFor(order, m).length) return false; // named zone isn't on this mower's map
       if (tg.all) return true;
       return tg.names.includes(m.name) || tg.models.includes(m.model) || tg.owners.includes(m.owner);
     });
   }
 
-  function planOrder(order, mowers) {
-    const ws = new Date(order.start); const we = new Date(order.end);
+  /** Concrete windows of a repeat rule that overlap [from, to). */
+  function repeatWindows(r, from, to, firstDay) {
+    const out = []; const until = r.until ? new Date(r.until) : null;
+    for (let d = addDays(startOfDay(from), -1); d < to; d = addDays(d, 1)) {
+      if (!r.days.includes(d.getDay())) continue;
+      if (firstDay && d < firstDay) continue;
+      const s = atMinutes(d, r.s); const e = r.e > r.s ? atMinutes(d, r.e) : atMinutes(addDays(d, 1), r.e);
+      if (until && s >= until) continue;
+      if (e > from && s < to) out.push({ s, e });
+    }
+    return out;
+  }
+  function nextOccurrence(r, now) { return repeatWindows(r, now, addDays(now, 8))[0] || null; }
+  /** Every park window of an order that overlaps [from, to). */
+  function orderWindows(o, from, to) {
+    if (o.repeat) return repeatWindows(o.repeat, from, to, startOfDay(new Date(o.start)));
+    const s = new Date(o.start); const e = new Date(o.end);
+    return e > from && s < to ? [{ s, e }] : [];
+  }
+  function repeatText(r) {
+    const d = r.days.slice().sort().join(',');
+    const days = d === '0,1,2,3,4,5,6' ? 'every day' : d === '1,2,3,4,5' ? 'every weekday' : d === '0,6' ? 'every weekend day' : 'every ' + r.days.map((x) => DAYNAMES[x]).join('/');
+    const time = r.s === 0 && r.e === 1440 ? 'all day' : `${minToClock(r.s)}–${minToClock(r.e)}`;
+    return `${days} ${time}${r.until ? ' until ' + addDays(new Date(r.until), -1).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''}`;
+  }
+
+  function planOrder(order, mowers, now = new Date()) {
+    const wins = order.repeat ? orderWindows(order, now, addDays(now, 7)) : [{ s: new Date(order.start), e: new Date(order.end) }];
     const rows = matchMowers(order, mowers).map((m) => {
-      const conflicts = [];
-      for (const sl of m.slots) {
-        if (!sl.enabled) continue;
-        if (order.targets.zones.length && sl.zones.length && !sl.zones.some((z) => order.targets.zones.includes(z))) continue;
-        for (const o of occurrences(sl, ws, we)) {
-          const ov = Math.round((Math.min(o.b, we) - Math.max(o.a, ws)) / 60000);
-          conflicts.push({ slot: sl, from: o.a, to: o.b, overlapMin: ov });
+      const conflicts = []; const zs = zoneIdsFor(order, m);
+      for (const w of wins) {
+        const ws = w.s; const we = w.e;
+        for (const sl of m.slots) {
+          if (!sl.enabled) continue;
+          if (zs.length && sl.zones.length && !sl.zones.some((z) => zs.includes(z))) continue;
+          for (const o of occurrences(sl, ws, we)) {
+            const ov = Math.round((Math.min(o.b, we) - Math.max(o.a, ws)) / 60000);
+            conflicts.push({ slot: sl, from: o.a, to: o.b, overlapMin: ov });
+          }
         }
       }
       return { mower: m, conflicts, minutesBlocked: conflicts.reduce((a, c) => a + c.overlapMin, 0) };
@@ -347,6 +420,10 @@
 
   function orderStatus(o, now = new Date()) {
     if (o.cancelled) return 'cancelled';
+    if (o.repeat) {
+      if (o.repeat.until && now >= new Date(o.repeat.until)) return 'done';
+      return orderWindows(o, now, new Date(now.getTime() + 1)).length ? 'active' : 'upcoming';
+    }
     if (now < new Date(o.start)) return 'upcoming';
     if (now < new Date(o.end)) return 'active';
     return 'done';
@@ -355,7 +432,8 @@
     const t = o.targets;
     const who = t.all ? 'all mowers' : [...t.names, ...t.models].join(', ') || 'selected mowers';
     const zones = t.zoneNames && t.zoneNames.length ? ` (${t.zoneNames.join(', ')})` : t.zones.length ? ` (zone ${t.zones.join(', ')})` : '';
-    return `${o.action === 'resume' ? 'RESUME' : 'PARK'} ${who}${zones} · ${fmtWindow(new Date(o.start), new Date(o.end))}${o.reason ? ' · ' + o.reason : ''}`;
+    const when = o.repeat ? repeatText(o.repeat) : fmtWindow(new Date(o.start), new Date(o.end));
+    return `${o.action === 'resume' ? 'RESUME' : 'PARK'} ${who}${zones} · ${when}${o.reason ? ' · ' + o.reason : ''}`;
   }
 
   // ---------- Kress API ----------
@@ -489,6 +567,44 @@
     return best ? `edge of ${best.name}` : null;
   }
 
+  // ---------- weather ----------
+  /**
+   * Summarize an Open-Meteo hourly forecast (°F, in, mph; local times) for the next 24 h and suggest park orders.
+   * Frost: any hour ≤ 32°F; park until an hour after it ends (frost delay). Heavy rain: ≥ 0.10 in/h. Wind: gusts ≥ 40 mph (info).
+   */
+  function weatherOutlook(h, now = new Date()) {
+    if (!h || !h.time || !h.time.length) return null;
+    const rows = h.time.map((t, i) => ({ t: new Date(t), temp: h.temperature_2m[i], rain: (h.precipitation || [])[i] || 0, gust: (h.wind_gusts_10m || [])[i] || 0 }))
+      .filter((r) => r.t >= new Date(now.getTime() - 3600000));
+    const day = rows.filter((r) => r.t < new Date(now.getTime() + 24 * 3600000));
+    if (!day.length) return null;
+    const look = rows.filter((r) => r.t < new Date(now.getTime() + 36 * 3600000));
+    const runs = (pred) => { const out = []; let cur = null; for (const r of look) { if (pred(r)) { if (!cur) { cur = { s: r.t, e: null, rows: [] }; out.push(cur); } cur.e = r.t; cur.rows.push(r); } else cur = null; } return out; };
+    const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
+    const clock = (d) => fmtTime(d);
+    const suggestions = [];
+    for (const r of runs((x) => x.temp != null && x.temp <= 32)) {
+      const end = new Date(r.e.getTime() + 2 * 3600000); // last frost hour + 1 h, plus an hour to burn off
+      const low = Math.round(Math.min(...r.rows.map((x) => x.temp)));
+      suggestions.push({ kind: 'frost', detail: `Frost ${fmtDay(r.s)} ${clock(r.s)}–${clock(new Date(r.e.getTime() + 3600000))}, low ${low}°F`, order: `Park all mowers ${md(r.s)} ${clock(r.s)}-${clock(end)} for frost`, start: r.s, end });
+    }
+    for (const r of runs((x) => x.rain >= 0.1)) {
+      const end = new Date(r.e.getTime() + 3600000);
+      const tot = r.rows.reduce((a, x) => a + x.rain, 0);
+      suggestions.push({ kind: 'rain', detail: `Heavy rain ${fmtDay(r.s)} ${clock(r.s)}–${clock(end)}, ${tot.toFixed(2)} in`, order: `Park all mowers ${md(r.s)} ${clock(r.s)}-${clock(end)} for heavy rain`, start: r.s, end });
+    }
+    for (const r of runs((x) => x.gust >= 40)) {
+      suggestions.push({ kind: 'wind', detail: `Gusts to ${Math.round(Math.max(...r.rows.map((x) => x.gust)))} mph ${fmtDay(r.s)} ${clock(r.s)}–${clock(new Date(r.e.getTime() + 3600000))}`, order: null, start: r.s });
+    }
+    suggestions.sort((a, b) => a.start - b.start);
+    const temps = day.map((r) => r.temp).filter((x) => x != null);
+    return {
+      low: Math.round(Math.min(...temps)), high: Math.round(Math.max(...temps)),
+      rain: day.reduce((a, r) => a + r.rain, 0), gust: Math.round(Math.max(...day.map((r) => r.gust))),
+      frostHours: day.filter((r) => r.temp != null && r.temp <= 32).length, suggestions,
+    };
+  }
+
   // ---------- stuck history ----------
   /**
    * Record current errors into state.history (one event per mower per reported error time).
@@ -559,13 +675,14 @@
     const byMap = {};
     for (const o of orders) {
       if (!o.apply || o.cancelled || o.action !== 'park') continue;
-      const s = new Date(o.start); const e = new Date(o.end);
-      if (e <= now || s >= horizon) continue;
-      for (const m of matchMowers(o, fleet.mowers)) {
-        if (!m.map) continue;
-        (byMap[m.map] = byMap[m.map] || {});
-        const w = (byMap[m.map][o.id] = byMap[m.map][o.id] || { orderId: o.id, start: s, end: e, uuids: [], zones: o.targets.zones || [] });
-        w.uuids.push(m.uuid);
+      for (const win of orderWindows(o, now, horizon)) {
+        const wk = o.id + '@' + win.s.toISOString();
+        for (const m of matchMowers(o, fleet.mowers)) {
+          if (!m.map) continue;
+          (byMap[m.map] = byMap[m.map] || {});
+          const w = (byMap[m.map][wk] = byMap[m.map][wk] || { orderId: o.id, start: win.s, end: win.e, uuids: [], zones: zoneIdsFor(o, m) });
+          w.uuids.push(m.uuid);
+        }
       }
     }
     const out = {};
@@ -609,12 +726,12 @@
       const baseline = ms ? ms.baseline : current;
       const desired = scheduleBody(carveSchedule(baseline, windows));
       const kind = sameSchedule(desired, current) ? 'unchanged' : 'apply';
-      results.push({ key, mapName: map.name, kind, before: current, after: desired, orderIds: windows.map((w) => w.orderId) });
+      results.push({ key, mapName: map.name, kind, before: current, after: desired, orderIds: [...new Set(windows.map((w) => w.orderId))] });
       if (!dryRun) {
         if (kind === 'apply') await api.put(path + '/schedule', desired);
         let written = desired;
         try { written = (await api.get(path)).data.schedule || desired; } catch (e) { /* keep desired */ }
-        state.maps[key] = { baseline: scheduleBody(baseline), lastWritten: written, conflict: null, orderIds: windows.map((w) => w.orderId), mapName: map.name, updated: now.toISOString() };
+        state.maps[key] = { baseline: scheduleBody(baseline), lastWritten: written, conflict: null, orderIds: [...new Set(windows.map((w) => w.orderId))], mapName: map.name, updated: now.toISOString() };
       }
     }
     return results;
@@ -635,10 +752,10 @@
   }
 
   const core = {
-    VERSION, LOOKAHEAD_DAYS, parseOrder, planOrder, matchMowers, carveSchedule, occurrences, normalizeMower, fromMapSlot, fromDeviceSlot,
+    VERSION, LOOKAHEAD_DAYS, orderWindows, repeatText, nextOccurrence, parseOrder, planOrder, matchMowers, carveSchedule, occurrences, normalizeMower, fromMapSlot, fromDeviceSlot,
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
-    makeApi, loadFleet, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, STUCK_CODES, statusText, statusKind,
-    recordSnapshot, mergeHistory, clusterStuck, placeName, distM, inShape, pool,
+    makeApi, loadFleet, zoneIdsFor, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, STUCK_CODES, statusText, statusKind,
+    recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   else G.FleetPlusCore = core;
@@ -661,13 +778,13 @@
   const hasChrome = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
   const rawLoad = async () => { try { if (hasChrome) return (await chrome.storage.local.get(KEY))[KEY] || {}; return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
   const rawSave = async (v) => { try { if (hasChrome) await chrome.storage.local.set({ [KEY]: v }); else localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* blocked */ } };
-  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true };
+  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true };
   let S = Object.assign({}, DEFAULTS);
   let mapsDirty = false;
   /** Save without clobbering what the background worker wrote meanwhile. */
   async function persist() {
     const fresh = Object.assign({}, DEFAULTS, await rawLoad());
-    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen });
+    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false });
     out.history = C.mergeHistory(fresh.history, S.history);
     const evs = {}; [...(fresh.events || []), ...(S.events || [])].forEach((e) => { evs[e.at + e.text] = e; });
     out.events = Object.values(evs).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 200);
@@ -689,6 +806,7 @@
   let fleet = null; let loading = false; let loadError = null; let busy = false; let banner = null; let confirmState = null;
   let view = 'overview'; let draft = null; let filter = ''; let drawer = null; let mapFocus = ''; let clusterFocus = null;
   let schedDay = 0; let issuesAll = false;
+  let wx = null; let wxAt = 0; let wxErr = null;
   const isPhone = () => window.innerWidth < 820;
 
   async function withLock(fn) {
@@ -712,6 +830,7 @@
       await persist();
     } catch (e) { loadError = e.message || String(e); }
     loading = false; render();
+    if (fleet) loadWeather();
   }
 
   async function syncSchedules() {
@@ -812,6 +931,11 @@
   }
   $('#fab').onclick = () => toggle(true);
   window.addEventListener('resize', () => { if (app.classList.contains('open')) render(); });
+  window.addEventListener('keydown', (e) => {
+    if (!app.classList.contains('open') || e.key !== '/' || e.metaKey || e.ctrlKey) return;
+    const a = root.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+    const bar = $('#cmdbar'); if (bar) { e.preventDefault(); bar.focus(); }
+  }, true);
 
   // ---------- helpers ----------
   const canApply = () => fleet && fleet.mode === 'fleet';
@@ -824,7 +948,9 @@
   const bladeBar = (m) => m.bladePctLeft == null ? '—' : `<div class="bar"><i class="${m.bladePctLeft < 10 ? 'crit' : m.bladePctLeft < 25 ? 'low' : ''}" style="width:${m.bladePctLeft}%"></i></div>`;
   const battBar = (m) => m.battery == null ? '' : `<div class="bar" title="${m.battery}%"><i class="${m.battery < 20 ? 'crit' : m.battery < 40 ? 'low' : ''}" style="width:${m.battery}%"></i></div>`;
   const activeParks = () => S.orders.filter((o) => o.action === 'park' && C.orderStatus(o) === 'active');
-  const parkedBy = (m) => activeParks().find((o) => C.matchMowers(o, [m]).length);
+  /** Does this order actually block any of this mower's slots (zone orders only touch those zones)? */
+  const touches = (o, m) => { if (!C.matchMowers(o, [m]).length) return false; const zs = C.zoneIdsFor(o, m); return !zs.length || m.slots.some((s) => !s.zones.length || s.zones.some((z) => zs.includes(z))); };
+  const parkedBy = (m) => activeParks().find((o) => touches(o, m));
   function todayRemaining(m) {
     const now = new Date(); const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
     const occ = [];
@@ -835,6 +961,65 @@
   function zname(m, id) { const z = (m.zones || []).find((x) => x.id === id); return z && z.name ? z.name : 'zone ' + id; }
   const kressLink = (m) => (fleet.mode === 'fleet' ? `/users/${m.owner}/locations/${m.location}/product-items/${m.uuid}/overview` : null);
 
+  // ---------- weather ----------
+  function wxPoint() {
+    const mp = mapsInScope()[0]; if (!mp) return null;
+    const r = mp.boundaries[0] && mp.boundaries[0].rings[0]; if (!r || !r.outer.length) return null;
+    let la = 0; let ln = 0; r.outer.forEach((p) => { la += p[0]; ln += p[1]; });
+    return [la / r.outer.length, ln / r.outer.length, mp.locationName || mp.name];
+  }
+  async function loadWeather(force) {
+    const pt = wxPoint(); if (!pt) return;
+    const key = pt[0].toFixed(2) + ',' + pt[1].toFixed(2);
+    if (!force && wx && wx.key === key && Date.now() - wxAt < 30 * 60000) return;
+    try {
+      const u = `https://api.open-meteo.com/v1/forecast?latitude=${pt[0].toFixed(3)}&longitude=${pt[1].toFixed(3)}&hourly=temperature_2m,precipitation,precipitation_probability,wind_gusts_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto&forecast_days=3`;
+      const r = await fetch(u); if (!r.ok) throw new Error(String(r.status));
+      const j = await r.json();
+      wx = { key, place: pt[2], hourly: j.hourly }; wxAt = Date.now(); wxErr = null;
+    } catch (e) { wxErr = 'Weather is unavailable right now.'; }
+    render();
+  }
+  function renderWeather() {
+    if (!wx) return wxErr ? `<div class="card muted">${esc(wxErr)}</div>` : '';
+    const w = C.weatherOutlook(wx.hourly, new Date());
+    if (!w) return '';
+    return `<div class="card"><div class="row"><b>Weather</b><span class="muted">${esc(wx.place)} · next 24 h</span></div>
+      <div class="row" style="margin-top:6px;gap:18px"><span>Low <b>${w.low}°F</b></span><span>High <b>${w.high}°F</b></span><span>Rain <b>${w.rain.toFixed(2)} in</b></span><span>Gusts <b>${w.gust} mph</b></span>${w.frostHours ? `<span class="pill info">frost ${w.frostHours} h</span>` : ''}</div>
+      ${w.suggestions.map((sg) => `<div class="row" style="margin-top:8px"><span class="pill ${sg.kind === 'wind' ? 'warn' : 'info'}">${esc(sg.kind)}</span><span style="flex:1">${esc(sg.detail)}</span>${sg.order ? `<button class="btn ghost sm" data-plan="${esc(sg.order)}">Plan park</button>` : ''}</div>`).join('')}
+      <div class="muted" style="margin-top:6px;font-size:11px">Forecast: Open-Meteo. Suggestions only; nothing is sent until you confirm an order.</div></div>`;
+  }
+
+  // ---------- crew brief ----------
+  function crewBrief() {
+    const ms = allMowers(); const now = new Date();
+    const lines = [`Fleet+ brief — ${now.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} ${C.fmtTime(now)}`];
+    lines.push(`Mowers: ${ms.filter((m) => m.online).length}/${ms.length} online, ${ms.filter((m) => C.statusKind(m) === 'mowing').length} mowing, ${ms.filter((m) => m.errorCode).length} in error.`);
+    ms.filter((m) => m.errorCode).forEach((m) => { const mp = m.map && fleet.maps[m.map]; lines.push(`⚠ ${m.name}: ${C.statusText(m)}${mp && m.gps ? ' at ' + (C.placeName(mp, m.gps) || mp.name) : ''}`); });
+    const todays = S.orders.filter((o) => o.action === 'park' && !o.cancelled && C.orderWindows(o, now, new Date(now.getTime() + 36 * 3600000)).length);
+    todays.forEach((o) => lines.push('⏸ ' + C.orderSummary(o)));
+    if (wx) { const w = C.weatherOutlook(wx.hourly, now); if (w) lines.push(`Weather: low ${w.low}°F, high ${w.high}°F, rain ${w.rain.toFixed(2)} in${w.frostHours ? `, frost ${w.frostHours} h` : ''}.`); }
+    const due = ms.filter((m) => m.bladeLeftHrs != null && m.bladeLeftHrs <= 15);
+    if (due.length) lines.push('Blades due: ' + due.map((m) => `${m.name} (${m.bladeLeftHrs} h)`).join(', '));
+    return lines.join('\n');
+  }
+
+  // ---------- KML export ----------
+  function downloadKml() {
+    const x = (t) => String(t).replace(/[<&>]/g, (c) => ({ '<': '&lt;', '&': '&amp;', '>': '&gt;' }[c]));
+    const hist = (S.history || []).filter((e) => e.p && (!S.scopeOwner || String(e.o) === String(S.scopeOwner)));
+    const cl = C.clusterStuck(hist, fleet);
+    const pm = (name, desc, p, style) => `<Placemark><name>${x(name)}</name><description>${x(desc)}</description><styleUrl>#${style}</styleUrl><Point><coordinates>${p[1]},${p[0]},0</coordinates></Point></Placemark>`;
+    const kml = `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Fleet+ stuck spots</name>
+<Style id="spot"><IconStyle><color>ff2286e6</color><scale>1.3</scale></IconStyle></Style><Style id="err"><IconStyle><color>ff2b39c0</color><scale>0.8</scale></IconStyle></Style>
+<Folder><name>Stuck spots</name>${cl.map((c) => pm(`${c.count}× ${c.where}`, c.pattern, c.center, 'spot')).join('')}</Folder>
+<Folder><name>All recorded errors</name>${hist.map((e) => pm(`${e.n}: ${C.ERROR_HINT[e.c] || 'error ' + e.c}`, new Date(e.t).toLocaleString(), e.p, 'err')).join('')}</Folder></Document></kml>`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' }));
+    a.download = `fleetplus-stuck-spots-${new Date().toISOString().slice(0, 10)}.kml`;
+    root.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+
   // ---------- navigation ----------
   const NAV = [
     ['overview', 'Overview', '◉'], ['map', 'Map', '⌖'], ['issues', 'Issues', '⚠'], ['schedule', 'Schedule', '▦'],
@@ -842,25 +1027,27 @@
   ];
   const PHONE_TABS = [['overview', 'Now', '◉'], ['orders', 'Orders', '✎'], ['issues', 'Issues', '⚠'], ['map', 'Map', '⌖'], ['more', 'More', '…']];
   function errorCount() { return allMowers().filter((m) => m.errorCode).length; }
+  function navItems() { return fleet && fleet.mode === 'dealer' ? [NAV[0], ['customers', 'Customers', '☷'], ...NAV.slice(1)] : NAV; }
   function renderSide() {
     const ec = errorCount();
     const kressBase = fleet && fleet.actor ? `/users/${fleet.actor.id}` : '';
     $('#side').innerHTML = `<div class="brand">Fleet+<small>v${VERSION}</small></div>
-      ${NAV.map(([k, label, ic]) => `<button class="nav ${view === k ? 'on' : ''}" data-nav="${k}"><span>${ic}</span>${label}${k === 'issues' && ec ? `<span class="ct">${ec}</span>` : ''}</button>`).join('')}
+      ${navItems().map(([k, label, ic]) => `<button class="nav ${view === k ? 'on' : ''}" data-nav="${k}"><span>${ic}</span>${label}${k === 'issues' && ec ? `<span class="ct">${ec}</span>` : ''}</button>`).join('')}
       <div class="sep">Kress pages</div>
       ${fleet && fleet.mode === 'fleet' ? `<button class="nav" data-kress="${kressBase}/maps"><span>↗</span>Edit maps</button><button class="nav" data-kress="${kressBase}/devices"><span>↗</span>Devices & firmware</button>` : '<button class="nav" data-kress="/home"><span>↗</span>Dealer home</button><button class="nav" data-kress="/users"><span>↗</span>Customers</button>'}
       <button class="nav" data-close="1"><span>✕</span>Back to Kress</button>
       <div class="foot">${fleet ? `${fleet.mode === 'dealer' ? 'Dealer view' : 'Fleet view'} · ${fleet.actor ? esc(fleet.actor.name || '') : ''}<br>Updated ${C.fmtTime(new Date(fleet.loadedAt))}` : ''}
         <label><input type="checkbox" id="autoOpen" ${S.autoOpen ? 'checked' : ''}> Open Fleet+ first</label></div>`;
-    $('#tabs').innerHTML = PHONE_TABS.map(([k, label, ic]) => `<button data-nav="${k}" class="${(view === k || (k === 'more' && ['more', 'schedule', 'care', 'log'].includes(view))) ? 'on' : ''}"><b>${ic}</b>${label}${k === 'issues' && ec ? ` (${ec})` : ''}</button>`).join('');
+    $('#tabs').innerHTML = PHONE_TABS.map(([k, label, ic]) => `<button data-nav="${k}" class="${(view === k || (k === 'more' && ['more', 'schedule', 'care', 'log', 'customers'].includes(view))) ? 'on' : ''}"><b>${ic}</b>${label}${k === 'issues' && ec ? ` (${ec})` : ''}</button>`).join('');
   }
-  const TITLES = { overview: 'Overview', map: 'Map', issues: 'Issues & stuck spots', schedule: 'Schedule', orders: 'Orders', care: 'Maintenance', log: 'Log', more: 'More' };
+  const TITLES = { customers: 'Customers', overview: 'Overview', map: 'Map', issues: 'Issues & stuck spots', schedule: 'Schedule', orders: 'Orders', care: 'Maintenance', log: 'Log', more: 'More' };
   function renderTop() {
     const scope = fleet && fleet.mode === 'dealer' ? (() => {
       const owners = [...new Set(fleet.mowers.map((m) => m.owner))];
       return `<select id="scope" style="max-width:220px"><option value="">All customers (${fleet.mowers.length})</option>${owners.map((id) => `<option value="${esc(id)}" ${String(id) === String(S.scopeOwner) ? 'selected' : ''}>${esc(ownerName(id))}</option>`).join('')}</select>`;
     })() : '';
-    $('#top').innerHTML = `<h1>${TITLES[view] || ''}</h1>${scope}<button class="btn ghost sm" id="refresh">${loading ? 'Loading…' : 'Refresh'}</button>${isPhone() ? '<button class="btn ghost sm" id="closeApp">Kress</button>' : ''}`;
+    const bar = !isPhone() && fleet ? `<input id="cmdbar" placeholder="Tell the fleet… (press /)" style="flex:1;max-width:620px">` : '';
+    $('#top').innerHTML = `<h1 style="flex:${bar ? '0 0 auto' : '1'};min-width:120px">${TITLES[view] || ''}</h1>${bar}<span style="flex:1"></span>${scope}<button class="btn ghost sm" id="refresh">${loading ? 'Loading…' : 'Refresh'}</button>${isPhone() ? '<button class="btn ghost sm" id="closeApp">Kress</button>' : ''}`;
   }
 
   function banners() {
@@ -884,6 +1071,8 @@
       <div class="kpi click" data-nav="issues">Errors now<b style="color:${by('error') ? '#c0392b' : 'inherit'}">${by('error')}</b></div>
       <div class="kpi click" data-nav="orders">Parked by orders<b>${ms.filter((m) => parkedBy(m)).length}</b></div>
       <div class="kpi click" data-nav="care">Blades due (≤15 h)<b>${bladesDue}</b></div></div>`;
+    h += renderWeather();
+    h += `<div class="row" style="margin:-4px 0 12px"><button class="btn ghost sm" id="brief">Copy crew brief</button><span class="muted">Status, errors, today’s orders, weather and blades due, ready to text the crew.</span></div>`;
     const ap = activeParks(); const upcoming = S.orders.filter((o) => C.orderStatus(o) === 'upcoming');
     if (ap.length || upcoming.length) h += `<div class="card"><b>Orders</b>${[...ap, ...upcoming].slice(0, 4).map((o) => `<div class="muted" style="margin-top:4px"><span class="pill ${C.orderStatus(o) === 'active' ? 'warn' : 'info'}">${C.orderStatus(o)}</span> ${esc(C.orderSummary(o))}</div>`).join('')}</div>`;
     const maps = mapsInScope();
@@ -918,6 +1107,7 @@
       <div class="kv"><div>Battery<b>${m.battery != null ? m.battery + '%' : '—'}</b>${m.charging ? 'charging' : ''}</div><div>Blade left<b>${m.bladeLeftHrs != null ? m.bladeLeftHrs + ' h' : '—'}</b>${m.bladePctLeft != null ? m.bladePctLeft + '% of ' + m.bladeLifeHrs + ' h' : ''}</div>
         <div>Work hours<b>${m.workHrs != null ? m.workHrs.toLocaleString() : '—'}</b></div><div>Charge cycles<b>${m.cycles != null ? m.cycles : '—'}</b></div>
         <div>Distance<b>${m.distanceKm != null ? m.distanceKm.toLocaleString() + ' km' : '—'}</b></div><div>Firmware<b style="font-size:12px">${esc(m.fw || '—')}</b></div></div>
+      ${map ? `<div style="margin:6px 0">${svgMap(map, { width: 420, labels: false, clusters: C.clusterStuck((S.history || []).filter((e) => e.u === m.uuid), fleet), only: m.uuid })}</div>` : ''}
       <h2>Schedule</h2>${slots.length ? `<ul>${slots.map((s) => `<li>${C.DAYNAMES[s.day]} ${C.minToClock(s.startMin)}–${C.minToClock(s.startMin + s.durMin)}${s.zones.length ? ' · ' + esc(s.zones.map((z) => zname(m, z)).join(', ')) : ''}</li>`).join('')}</ul>` : '<div class="muted">No schedule.</div>'}
       <h2>Error history (Fleet+)</h2>${hist.length ? `<ul>${hist.map((e) => `<li>${esc(new Date(e.t).toLocaleString())} — ${esc(C.ERROR_HINT[e.c] || 'error ' + e.c)}${e.p && map ? ' at ' + esc(C.placeName(map, e.p) || '') : ''}</li>`).join('')}</ul>` : '<div class="muted">None recorded yet.</div>'}
       <div class="row" style="margin-top:14px"><button class="btn" data-orderfor="${esc(m.name)}">Park this mower…</button>${m.map ? `<button class="btn ghost" data-showmap="${esc(m.map)}">Show on map</button>` : ''}${link ? `<a class="btn ghost" style="text-decoration:none" href="${esc(link)}">Open in Kress</a>` : ''}</div></div>`;
@@ -955,7 +1145,7 @@
     mp.stations.forEach((st) => { const [x, y] = f(st.pos); g += `<rect x="${x - 7 * s}" y="${y - 7 * s}" width="${14 * s}" height="${14 * s}" rx="${3 * s}" fill="#1b1f1b"><title>Base station</title></rect><text x="${x}" y="${y + 4 * s}" font-size="${11 * s}" text-anchor="middle" fill="#ffd34d">⚡</text>`; });
     (opts.clusters || []).forEach((c, i) => { const [x, y] = f(c.center); const r = (8 + Math.sqrt(c.count) * 5) * s; const hl = clusterFocus === i; g += `<circle cx="${x}" cy="${y}" r="${r}" fill="rgba(230,126,34,${hl ? 0.75 : 0.45})" stroke="${hl ? '#1b1f1b' : '#d35400'}" stroke-width="${(hl ? 2.5 : 1.5) * s}" data-cluster="${c.idx}" style="cursor:pointer"><title>${esc(c.pattern)}</title></circle><text x="${x}" y="${y + 4 * s}" font-size="${11 * s}" text-anchor="middle" fill="#fff" font-weight="700" pointer-events="none">${c.count}</text>`; });
     const colors = { mowing: '#2f8a46', home: '#3b7dd8', returning: '#7a5cc7', error: '#c0392b', offline: '#9aa39a' };
-    fleet.mowers.filter((m) => m.map === mp.key && m.gps).forEach((m) => { const [x, y] = f(m.gps); g += `<g data-mower="${esc(m.uuid)}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="${7 * s}" fill="${colors[C.statusKind(m)]}" stroke="#fff" stroke-width="${2 * s}"><title>${esc(m.name)} — ${esc(C.statusText(m))}</title></circle><text x="${x + 10 * s}" y="${y + 4 * s}" font-size="${12 * s}" font-weight="700" fill="#1b1f1b" stroke="#fff" stroke-width="${3 * s}" paint-order="stroke">${esc(m.name)}</text></g>`; });
+    fleet.mowers.filter((m) => m.map === mp.key && m.gps && (!opts.only || m.uuid === opts.only)).forEach((m) => { const [x, y] = f(m.gps); g += `<g data-mower="${esc(m.uuid)}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="${7 * s}" fill="${colors[C.statusKind(m)]}" stroke="#fff" stroke-width="${2 * s}"><title>${esc(m.name)} — ${esc(C.statusText(m))}</title></circle><text x="${x + 10 * s}" y="${y + 4 * s}" font-size="${12 * s}" font-weight="700" fill="#1b1f1b" stroke="#fff" stroke-width="${3 * s}" paint-order="stroke">${esc(m.name)}</text></g>`; });
     return `<div class="svgwrap"><svg viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" xmlns="http://www.w3.org/2000/svg">${g}</svg></div>`;
   }
   function renderMap() {
@@ -987,7 +1177,9 @@
     const first = hist.length ? new Date(hist[0].rec || hist[0].t) : null;
     let h = `<h2 style="margin-top:0">Right now</h2>`;
     h += now.length ? `<div class="card" style="padding:4px 14px">${now.map(mowerRow).join('')}</div>` : '<div class="card muted">No mowers in error.</div>';
-    h += `<div class="row"><h2 style="flex:1">Stuck spots</h2><label class="muted"><input type="checkbox" id="issuesAll" ${issuesAll ? 'checked' : ''}> include all errors (rain, battery…)</label></div>`;
+    const quiet = ms.filter((m) => !m.online && m.lastSeen && Date.now() - new Date(m.lastSeen) > 2 * DAY);
+    if (quiet.length) h += `<details class="card"><summary><b>Not reporting for 2+ days (${quiet.length})</b> <span class="muted">offline, out of signal, or stored for winter</span></summary><div style="margin-top:8px">${quiet.sort((a, b) => new Date(a.lastSeen) - new Date(b.lastSeen)).map(mowerRow).join('')}</div></details>`;
+    h += `<div class="row"><h2 style="flex:1">Stuck spots</h2><button class="btn ghost sm" id="kml">Download KML</button><label class="muted"><input type="checkbox" id="issuesAll" ${issuesAll ? 'checked' : ''}> include all errors (rain, battery…)</label></div>`;
     h += `<div class="muted" style="margin-bottom:8px">Fleet+ records each error with where it happened${first ? `, since ${first.toLocaleDateString()}` : ''} · ${hist.length} events. Errors within ~6 m on the same map are grouped. Patterns get clearer over the season.</div>`;
     if (!clusters.length) h += '<div class="card muted">No stuck spots yet.</div>';
     else h += `<div class="card" style="padding:6px 14px"><table class="resp"><thead><tr><th>#</th><th>Pattern</th><th>Where</th><th>Mowers</th><th>Last</th><th></th></tr></thead><tbody>${clusters.slice(0, 40).map((c, i) => `<tr><td data-l="#">${i + 1}</td><td data-l="Pattern"><b>${esc(c.pattern)}</b></td><td data-l="Where">${esc(c.where)}${c.mapName ? `<div class="muted">${esc(c.mapName)}</div>` : ''}</td><td data-l="Mowers">${c.mowers.map(([n, k]) => `${esc(n)} ×${k}`).join(', ')}</td><td data-l="Last">${ago(c.last)}</td><td>${c.map && fleet.maps[c.map] ? `<button class="btn ghost sm" data-gocluster="${c.idx}">Map</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
@@ -1000,7 +1192,7 @@
   function renderSchedule() {
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const days = Array.from({ length: 7 }, (_, i) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + i));
-    const parks = S.orders.filter((o) => o.action === 'park' && !o.cancelled && new Date(o.end) > today);
+    const parks = S.orders.filter((o) => o.action === 'park' && !o.cancelled);
     const groups = mapsInScope().map((mp) => ({ mp, mowers: allMowers().filter((m) => m.map === mp.key) })).filter((g) => g.mowers.length);
     const loose = allMowers().filter((m) => !m.map && m.slots.length);
     if (loose.length) groups.push({ mp: { name: 'Read from mower (no active map)' }, mowers: loose });
@@ -1010,11 +1202,10 @@
         const a = Math.max(0, (o.a - d) / DAY) * 100; const b = Math.min(1, (o.b - d) / DAY) * 100;
         inner += `<div class="s" style="left:${a}%;width:${b - a}%" title="${C.fmtTime(o.a)}–${C.fmtTime(o.b)}${s.zones.length ? ' · ' + esc(s.zones.map((z) => zname(m, z)).join(', ')) : ''}"></div>`;
       }));
-      parks.filter((o) => C.matchMowers(o, [m]).length).forEach((o) => {
-        const s = new Date(o.start); const e = new Date(o.end); if (e <= d || s >= d2) return;
+      parks.filter((o) => touches(o, m)).forEach((o) => C.orderWindows(o, d, d2).forEach(({ s, e }) => {
         const a = Math.max(0, (s - d) / DAY) * 100; const b = Math.min(1, (e - d) / DAY) * 100;
         inner += `<div class="p" style="left:${a}%;width:${b - a}%" title="${esc(C.orderSummary(o))}"></div>`;
-      });
+      }));
       if (d.getTime() === today.getTime()) inner += `<div class="now" style="left:${((Date.now() - d) / DAY) * 100}%"></div>`;
       return inner;
     };
@@ -1059,7 +1250,9 @@
     const live = S.orders.filter((o) => ['active', 'upcoming'].includes(C.orderStatus(o))).sort((a, b) => new Date(a.start) - new Date(b.start));
     let h = `<div class="card"><b>Tell the fleet what to do</b><div class="muted">Plain English: what, when, and why.</div>
       <textarea id="cmd" placeholder="e.g. Park mowers 3-6am tonight for irrigation">${esc(draft ? draft.raw : '')}</textarea>
+      ${(S.templates || []).length ? `<div class="muted" style="margin-top:6px">Your quick orders</div><div class="chips">${S.templates.map((e, i) => `<span class="chip" style="display:inline-flex;gap:6px"><span data-ex="${esc(e)}">★ ${esc(e)}</span><span data-untpl="${i}" title="Remove" style="opacity:.6">✕</span></span>`).join('')}</div>` : ''}
       <div class="chips">${EXAMPLES.map((e) => `<button class="chip" data-ex="${esc(e)}">${esc(e)}</button>`).join('')}</div>
+      <div class="muted" style="margin-bottom:8px">Repeats work too: “every Tuesday 5-7am for hand watering”, “weekdays 6-8am until 12/18”.</div>
       <button class="btn" id="parse">Plan it</button></div>`;
     if (draft) h += renderDraft(draft);
     h += `<h2>Active & upcoming</h2>${live.length ? live.map(orderCard).join('') : '<div class="muted">No orders.</div>'}`;
@@ -1070,11 +1263,11 @@
     const who = t.all ? 'All mowers' : [...t.names, ...t.models].join(', ');
     const zoneTxt = t.zoneNames && t.zoneNames.length ? t.zoneNames.join(', ') : t.zones.length ? 'zone ' + t.zones.join(', ') : '';
     let h = `<div class="card" style="border-color:#1f4d2b"><div class="row"><span class="pill ${o.action === 'park' ? 'warn' : 'ok'}">${o.action === 'park' ? 'PARK' : 'RESUME'}</span><b>${esc(who)}${zoneTxt ? ' · ' + esc(zoneTxt) : ''}</b></div>
-      <div style="margin:6px 0">${esc(C.fmtWindow(s, e))}</div><div class="muted">Why: ${esc(o.reason || '— (add “for …” so the crew knows)')}</div>
+      <div style="margin:6px 0">${esc(o.repeat ? 'Repeats ' + C.repeatText(o.repeat) + ' · next: ' + C.fmtWindow(s, e) : C.fmtWindow(s, e))}</div><div class="muted">Why: ${esc(o.reason || '— (add “for …” so the crew knows)')}</div>
       ${o.notes.length ? `<ul>${o.notes.map((n) => `<li class="muted">${esc(n)}</li>`).join('')}</ul>` : ''}
       ${!o.understood ? '<div class="banner warn" style="margin-top:8px">I didn’t find a day, time or reason. Check the window.</div>' : ''}`;
     if (o.action === 'park') {
-      h += `<div class="row" style="margin-top:8px"><label style="flex:1;min-width:150px"><span class="muted">Start</span><br><input type="datetime-local" id="ds" value="${toLocalInput(s)}" style="width:100%"></label><label style="flex:1;min-width:150px"><span class="muted">End</span><br><input type="datetime-local" id="de" value="${toLocalInput(e)}" style="width:100%"></label></div><h2>What this blocks</h2>`;
+      h += o.repeat ? '<h2>What this blocks (next 7 days)</h2>' : `<div class="row" style="margin-top:8px"><label style="flex:1;min-width:150px"><span class="muted">Start</span><br><input type="datetime-local" id="ds" value="${toLocalInput(s)}" style="width:100%"></label><label style="flex:1;min-width:150px"><span class="muted">End</span><br><input type="datetime-local" id="de" value="${toLocalInput(e)}" style="width:100%"></label></div><h2>What this blocks</h2>`;
       if (!plan.mowers) h += '<div class="muted">No mowers match. Check names or the customer filter.</div>';
       else {
         h += `<div class="muted">${plan.mowers} mower(s) · ${plan.affected} have runs in this window · ${Math.round(plan.minutesBlocked / 6) / 10} mower-hours blocked</div><ul>`;
@@ -1085,7 +1278,7 @@
       if (canApply()) h += tooLong ? `<div class="banner warn" style="margin-top:8px">Windows longer than ${C.LOOKAHEAD_DAYS} days can’t be sent automatically (schedules repeat weekly). Pause the map in Kress instead.</div>` : `<label class="row" style="margin-top:10px"><input type="checkbox" id="apply" ${o.apply !== false ? 'checked' : ''}> Send to mowers (edits the map schedule, puts it back when the window ends)</label>`;
       else h += '<div class="muted" style="margin-top:8px">Dealer view: plan only. Sign in with the course’s Fleet login to send orders.</div>';
     }
-    h += `<div class="row" style="margin-top:12px"><button class="btn" id="save" ${busy ? 'disabled' : ''}>${o.action === 'resume' ? 'Resume' : 'Save order'}</button><button class="btn ghost" id="copy">Copy for crew</button><button class="btn ghost" id="discard">Discard</button></div></div>`;
+    h += `<div class="row" style="margin-top:12px"><button class="btn" id="save" ${busy ? 'disabled' : ''}>${o.action === 'resume' ? 'Resume' : 'Save order'}</button><button class="btn ghost" id="copy">Copy for crew</button><button class="btn ghost" id="savetpl" title="Keep this wording as a one-tap quick order">★ Quick order</button><button class="btn ghost" id="discard">Discard</button></div></div>`;
     return h;
   }
   function renderConfirm() {
@@ -1110,16 +1303,30 @@
 
   // ---------- Log / More ----------
   function renderLog() {
-    let h = `<div class="card row"><label style="flex:1">Your name on orders<br><input id="author" value="${esc(S.author)}" style="width:100%"></label></div>
+    let h = settingsCard() + `<div class="card row"><label style="flex:1">Your name on orders<br><input id="author" value="${esc(S.author)}" style="width:100%"></label></div>
       <div class="row" style="margin-bottom:10px"><button class="btn ghost sm" id="export">Copy orders as text</button><button class="btn ghost sm" id="exportjson">Copy backup (JSON)</button></div>`;
     const evs = S.events || [];
     if (evs.length) h += `<h2>Schedule changes</h2><div class="card">${evs.slice(0, 40).map((e) => `<div class="muted">${esc(new Date(e.at).toLocaleString())} — ${esc(e.text)}</div>`).join('')}</div>`;
     h += '<h2>All orders</h2>' + ([...S.orders].sort((a, b) => new Date(b.created) - new Date(a.created)).map(orderCard).join('') || '<div class="muted">No orders yet.</div>');
     return h + `<div class="muted" style="margin-top:14px">Orders and error history are stored on this device. Fleet+ v${VERSION}.</div>`;
   }
+  function renderCustomers() {
+    if (fleet.mode !== 'dealer') return '<div class="muted">Customers are only shown for dealer logins.</div>';
+    const rows = [...new Set(fleet.mowers.map((m) => m.owner))].map((id) => {
+      const ms = fleet.mowers.filter((m) => m.owner === id);
+      const last = ms.map((m) => m.lastSeen).filter(Boolean).sort().pop();
+      return { id, name: ownerName(id), n: ms.length, on: ms.filter((m) => m.online).length, err: ms.filter((m) => m.errorCode).length, quiet: ms.filter((m) => !m.online && m.lastSeen && Date.now() - new Date(m.lastSeen) > 7 * DAY).length, due: ms.filter((m) => m.bladeLeftHrs != null && m.bladeLeftHrs <= 15).length, last, models: [...new Set(ms.map((m) => m.model))].join(', ') };
+    }).sort((a, b) => b.err - a.err || b.due - a.due || a.name.localeCompare(b.name));
+    return `<div class="muted" style="margin-bottom:10px">Every customer you service, worst first. Click one to see only their fleet.</div><div class="card" style="padding:6px 14px"><table class="resp"><thead><tr><th>Customer</th><th>Mowers</th><th>Online</th><th>Errors</th><th>Silent 7+ days</th><th>Blades due</th><th>Models</th><th>Last report</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr class="click" data-cust="${esc(r.id)}"><td data-l="Customer"><b>${esc(r.name)}</b></td><td data-l="Mowers">${r.n}</td><td data-l="Online">${r.on}</td><td data-l="Errors">${r.err ? `<span class="pill bad">${r.err}</span>` : '0'}</td><td data-l="Silent 7+ days">${r.quiet || '0'}</td><td data-l="Blades due">${r.due ? `<span class="pill warn">${r.due}</span>` : '0'}</td><td data-l="Models" class="muted">${esc(r.models)}</td><td data-l="Last report">${ago(r.last)}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  function settingsCard() {
+    return `<div class="card"><b>Settings</b><label class="row" style="margin-top:8px"><input type="checkbox" id="autoOpen" ${S.autoOpen ? 'checked' : ''}> Open Fleet+ first when I visit Kress Fleet</label>
+      ${hasChrome ? `<label class="row" style="margin-top:8px"><input type="checkbox" id="alerts" ${S.alerts !== false ? 'checked' : ''}> Desktop alert when a mower gets stuck or errors (checks every 10 min while Chrome is open; first allow alerts in the Fleet+ toolbar pop-up)</label>` : ''}</div>`;
+  }
   function renderMore() {
     return `<div class="card" style="padding:4px 0">${[['schedule', '▦ Schedule', 'Every mower’s week, with park orders'], ['care', '⚙ Maintenance', 'Blades, charge cycles, firmware'], ['log', '☰ Log', 'Schedule changes and all orders']].map(([k, a, b]) => `<div class="mrow" style="grid-template-columns:1fr" data-nav="${k}"><div><b>${a}</b><div class="muted">${b}</div></div></div>`).join('')}</div>
-      <label class="row card"><input type="checkbox" id="autoOpen" ${S.autoOpen ? 'checked' : ''}> Open Fleet+ first when I visit Kress Fleet</label>`;
+      ${fleet.mode === 'dealer' ? '<div class="card" style="padding:4px 0"><div class="mrow" style="grid-template-columns:1fr" data-nav="customers"><div><b>☷ Customers</b><div class="muted">Health of every customer fleet</div></div></div></div>' : ''}${settingsCard()}`;
   }
 
   // ---------- render + events ----------
@@ -1127,7 +1334,7 @@
     renderSide(); renderTop();
     let body = banners();
     if (!fleet && loading) body += '<div class="muted">Loading your fleet…</div>';
-    else if (fleet) body += ({ overview: renderOverview, map: renderMap, issues: renderIssues, schedule: renderSchedule, orders: renderOrders, care: renderCare, log: renderLog, more: renderMore }[view] || renderOverview)();
+    else if (fleet) body += ({ customers: renderCustomers, overview: renderOverview, map: renderMap, issues: renderIssues, schedule: renderSchedule, orders: renderOrders, care: renderCare, log: renderLog, more: renderMore }[view] || renderOverview)();
     $('#content').innerHTML = body;
     $('#drawerHost').innerHTML = renderDrawer();
     bind();
@@ -1163,7 +1370,7 @@
     on('#refresh', 'click', () => refresh());
     on('#dismiss', 'click', (el, e) => { e.preventDefault(); banner = null; render(); });
     on('#autoOpen', 'change', (el) => { S.autoOpen = el.checked; persist(); });
-    on('#scope', 'change', (el) => { S.scopeOwner = el.value; mapFocus = ''; persist(); render(); });
+    on('#scope', 'change', (el) => { S.scopeOwner = el.value; mapFocus = ''; persist(); render(); loadWeather(); });
     on('[data-mower]', 'click', (el, e) => { e.stopPropagation(); drawer = el.dataset.mower; render(); });
     on('#closeDrawer', 'click', () => { drawer = null; render(); });
     on('[data-showmap]', 'click', (el) => { mapFocus = el.dataset.showmap; clusterFocus = null; go('map'); });
@@ -1175,6 +1382,15 @@
     on('[data-orderfor]', 'click', (el) => { drawer = null; draft = null; view = 'orders'; render(); const c = $('#cmd'); c.value = `Park ${el.dataset.orderfor} `; c.focus(); });
     // orders
     on('[data-ex]', 'click', (el) => { $('#cmd').value = el.dataset.ex; });
+    on('[data-untpl]', 'click', (el) => { S.templates.splice(Number(el.dataset.untpl), 1); persist(); render(); });
+    on('#savetpl', 'click', () => { S.templates = [...new Set([draft.raw, ...(S.templates || [])])].slice(0, 12); persist(); toast('Saved as a quick order'); render(); });
+    const planText = (txt) => { if (!txt) return; draft = C.parseOrder(txt, new Date(), ctx()); draft.scopeOwner = S.scopeOwner || ''; draft.apply = canApply(); confirmState = null; go('orders'); };
+    on('[data-plan]', 'click', (el) => planText(el.dataset.plan));
+    on('#cmdbar', 'keydown', (el, e) => { if (e.key === 'Enter') { e.preventDefault(); planText(el.value.trim()); } if (e.key === 'Escape') el.blur(); });
+    on('#brief', 'click', () => copy(crewBrief()));
+    on('#kml', 'click', () => downloadKml());
+    on('[data-cust]', 'click', (el) => { S.scopeOwner = el.dataset.cust; mapFocus = ''; persist(); go('overview'); });
+    on('#alerts', 'change', (el) => { S.alerts = el.checked; persist(); });
     const parse = () => { const txt = $('#cmd').value.trim(); if (!txt) return; draft = C.parseOrder(txt, new Date(), ctx()); draft.scopeOwner = S.scopeOwner || ''; draft.apply = canApply(); render(); };
     on('#parse', 'click', parse);
     on('#cmd', 'keydown', (el, e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); parse(); } });
@@ -1196,7 +1412,7 @@
       next.orders.push(o);
       if (o.apply && canApply()) {
         const later = new Date(o.start) - Date.now() > C.LOOKAHEAD_DAYS * DAY ? `This starts more than ${C.LOOKAHEAD_DAYS} days out, so nothing changes yet. Fleet+ sends it when the window is within ${C.LOOKAHEAD_DAYS} days.` : null;
-        return preview(next, { title: 'Send to mowers?', subtitle: `${C.orderSummary(o)}. Fleet+ edits these map schedules now and restores them after ${C.fmtTime(new Date(o.end))} ${new Date(o.end).toLocaleDateString()}.`, okLabel: 'Confirm & send', done: 'Order sent. Schedules will be restored when it ends.', later });
+        return preview(next, { title: 'Send to mowers?', subtitle: o.repeat ? `${C.orderSummary(o)}. Fleet+ edits the schedule before each window and puts it back after each one, until you cancel.` : `${C.orderSummary(o)}. Fleet+ edits these map schedules now and restores them after ${C.fmtTime(new Date(o.end))} ${new Date(o.end).toLocaleDateString()}.`, okLabel: 'Confirm & send', done: 'Order sent. Schedules will be restored when it ends.', later });
       }
       S = next; await persist(); draft = null; toast('Saved'); render();
     });

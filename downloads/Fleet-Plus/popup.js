@@ -15,3 +15,13 @@ chrome.runtime.sendMessage({ fpUpd: "seen" });
 chrome.storage.onChanged.addListener(paint);
 $("go").onclick = () => { $("st").textContent = "Checking…"; chrome.runtime.sendMessage({ fpUpd: "check" }, () => paint()); };
 $("auto").onchange = () => chrome.storage.local.set({ fpAutoUpd: $("auto").checked });
+
+// Desktop alerts for stuck mowers: optional permission, asked for here so self-updates never need a permission prompt.
+function paintAlerts() {
+  chrome.permissions.contains({ permissions: ['notifications'] }, (on) => {
+    $("alertsBtn").style.display = on ? "none" : "block";
+    $("alertsSt").textContent = on ? "Desktop alerts are on. Turn them off in Fleet+ → Log → Settings." : "Get a desktop alert when a mower gets stuck or errors.";
+  });
+}
+paintAlerts();
+$("alertsBtn").onclick = () => chrome.permissions.request({ permissions: ['notifications'] }, () => paintAlerts());
