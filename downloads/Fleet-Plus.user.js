@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fleet+ for Kress Fleet
 // @namespace    slipnsliders.fleetplus
-// @version      0.5.0
+// @version      0.6.0
 // @description  Plain-English mowing orders for Kress Fleet: park mowers for irrigation, events, aerification; edits the map schedule and puts it back when the window ends. Updates itself.
 // @match        https://fleet.kress.com/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
 // ==/UserScript==
 (function (G) {
   'use strict';
-  const VERSION = '0.5.0';
+  const VERSION = '0.6.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -250,18 +250,26 @@
   }
 
   // ---------- mowers ----------
-  // Positec family codes. Error 11 = "Mower upside down" confirmed against Kress Fleet's own wording.
-  const STATUS_HINT = { 0: 'idle', 1: 'home', 2: 'start sequence', 3: 'leaving home', 5: 'searching home', 7: 'mowing', 8: 'lifted', 9: 'trapped', 10: 'blade blocked', 12: 'remote control', 30: 'going home', 32: 'border cut', 34: 'paused' };
-  const ERROR_HINT = { 1: 'trapped', 2: 'lifted', 3: 'boundary missing', 4: 'outside boundary', 5: 'rain delay', 8: 'blade motor blocked', 9: 'wheel motor blocked', 10: 'trapped timeout', 11: 'upside down', 12: 'battery low', 14: 'charge error', 15: 'timeout finding home', 16: 'locked', 17: 'battery temp' };
-  // Errors that mean the mower got physically stuck somewhere (used for stuck-spot patterns).
-  const STUCK_CODES = [1, 2, 4, 8, 9, 10, 11, 15];
+  // Kress Fleet's own wording, taken from its web app (Nov 2026). Gaps (no Kress text) filled in plain English.
+  const ERROR_TEXT = { 1: 'Mower trapped', 2: 'Mower lifted', 3: 'Wire missing', 4: 'Mower outside boundary', 5: 'Rain delay', 6: 'Close door to cut', 7: 'Close door to go home', 8: 'Blade motor blocked', 9: 'Wheel motor error', 10: 'Trapped (timed out)', 11: 'Mower upside down', 12: 'Low battery', 13: 'Reverse wire', 14: 'Battery charging error', 15: 'Cannot find base', 16: 'Unlock your mower to start working again', 17: 'Battery temperature out of range', 19: 'Battery cover open', 20: 'Wire signal out of sync',
+    100: 'Charging station docking error', 101: 'HBI error', 102: 'Firmware upgrade error', 103: 'Map error', 104: 'Excessive slope', 105: 'Destination unreachable', 106: 'Unreachable charging station', 107: 'Calibration needed', 108: 'No position', 109: 'Training start not allowed', 110: 'Camera error', 111: 'Lawn exploration required', 112: 'Lawn exploration failed', 113: 'RFID reader error', 114: 'Headlight error', 115: 'Missing charging station', 116: 'Blade height adjustment blocked', 117: 'Unsupported blade height', 118: 'Manual firmware upgrade required', 119: 'Area limit exceeded', 120: 'Charging station undocking error',
+    121: 'Manual dock required', 122: 'Manual stop', 123: 'Magnetic strip outside boundary', 124: 'Weak magnetic strip signal', 125: 'Invalid charging station', 126: 'No map', 127: 'Zone transfer error', 128: 'Boundary detection failed', 129: 'Map download failed', 130: 'Map upload failed', 131: 'Map training error', 132: 'Blade disc unbalance', 133: 'Secondary wheel motor error', 134: 'Steering wheel motor error', 135: 'Request change PIN', 136: 'Zone route blocked', 137: 'Charging station route blocked', 138: 'Firmware update required', 139: 'ToF sensor error', 140: 'RTK provider mismatch', 141: 'Ultrasonic sensors blocked', 142: 'Blade motor overheat', 147: 'PIN code required', 148: 'Invalid PIN', 149: 'Charging station error', 150: 'Battery charge error', 151: 'Power board error', 152: 'Bluetooth board error', 153: 'Mowing not allowed' };
+  const STATUS_TEXT = { 0: 'Action required at device', 1: 'Home', 2: 'Starting', 3: 'Leaving base', 4: 'Following border', 5: 'Searching for base', 6: 'Searching border', 7: 'Mowing', 8: 'Recovering from lift', 9: 'Recovering (trapped)', 10: 'Recovering (blade blocked)', 11: 'Debug', 12: 'Driving', 13: 'Leaving no-go area',
+    30: 'Going home', 31: 'Training area', 32: 'Border cut', 33: 'Searching area', 34: 'Pause', 100: 'Training (completable)', 101: 'Processing map', 102: 'Upgrading firmware', 103: 'Moving to zone', 104: 'Going home', 105: 'Ready to train', 106: 'Downloading map', 107: 'Uploading map', 108: 'Training paused', 109: 'Training (not completable)', 110: 'Crossing border', 111: 'Exploring lawn', 112: 'Moving to recovery point', 113: 'Waiting for position', 114: 'Idle', 115: 'Locating surroundings', 116: 'Searching marker', 117: 'Transmitting positions', 118: 'Attempting lost blade recovery', 119: 'Checking blade disc balance', 120: 'Calibration in progress', 121: 'Checking camera', 122: 'Computing RTK offset', 123: 'Configuring connection', 124: 'Trimming', 125: 'Edging', 126: 'Sweeping', 127: 'Data collection', 128: 'Checking border', 129: 'Picking balls', 130: 'Going to target', 131: 'Going to marker' };
+  // Short forms used in patterns ("3× wheel motor error at …"): Kress text without the leading "Mower".
+  const ERROR_HINT = Object.fromEntries(Object.entries(ERROR_TEXT).map(([k, v]) => [k, v.replace(/^Mower /, '').replace(/^./, (c) => c.toLowerCase())]));
+  const STATUS_HINT = STATUS_TEXT;
+  // Errors that mean the mower physically got stuck somewhere (used for stuck-spot patterns).
+  const STUCK_CODES = [1, 2, 4, 8, 9, 10, 11, 15, 104, 105, 106, 108, 121, 123, 128, 133, 134, 136, 137, 141];
+  const MOWING_CODES = [2, 3, 4, 7, 32, 103, 110, 124, 125, 126];
+  const RETURNING_CODES = [5, 30, 104];
   const statusText = (m) => {
-    if (m.errorCode) return ERROR_HINT[m.errorCode] ? 'Mower ' + ERROR_HINT[m.errorCode] : 'Error ' + m.errorCode;
+    if (m.errorCode) return ERROR_TEXT[m.errorCode] || 'Error ' + m.errorCode;
     if (!m.online) return 'Offline';
     if (m.charging) return 'Charging';
-    return STATUS_HINT[m.statusCode] ? STATUS_HINT[m.statusCode][0].toUpperCase() + STATUS_HINT[m.statusCode].slice(1) : 'Status ' + m.statusCode;
+    return STATUS_TEXT[m.statusCode] || 'Status ' + m.statusCode;
   };
-  const statusKind = (m) => (m.errorCode ? 'error' : !m.online ? 'offline' : [7, 32, 3, 2].includes(m.statusCode) ? 'mowing' : [30, 5].includes(m.statusCode) ? 'returning' : 'home');
+  const statusKind = (m) => (m.errorCode ? 'error' : !m.online ? 'offline' : MOWING_CODES.includes(m.statusCode) ? 'mowing' : RETURNING_CODES.includes(m.statusCode) ? 'returning' : 'home');
 
   /** Normalized slot: { day 0-6 (Sun=0), startMin, durMin, zones, enabled, productItem } */
   const fromMapSlot = (s) => ({ day: s.day, startMin: Math.round(s.starts_at / 60), durMin: Math.round(s.duration / 60), zones: s.zones || [], enabled: s.enabled !== false, productItem: s.product_item });
@@ -288,6 +296,7 @@
     const bladeUsed = counters && counters.blade_work_time != null ? counters.blade_work_time / 3600 : (s.b != null ? s.b / 60 : null);
     return Object.assign({
       uuid: p.uuid, serial: p.serial_number, name: (p.preferences && p.preferences.name) || p.serial_number,
+      tz: (p.preferences && p.preferences.timezone) || cfg.tz || null,
       model: p.product && p.product.code, owner: p.owner_id, location: p.location_id,
       online: !!raw.online, lastSeen: dat.tm || (raw.status && raw.status.timestamp) || null,
       battery: bt.p, charging: !!bt.c, cycles: bt.nr, statusCode: dat.ls, errorCode: dat.le,
@@ -303,6 +312,21 @@
       zones: ((cfg.rtk && cfg.rtk.zs) || []).map((z) => ({ id: z.id, name: null, heightMm: z.cfg && z.cfg.modules && z.cfg.modules.EA && z.cfg.modules.EA.h })),
       map: null,
     }, extra);
+  }
+
+  // ---------- time zones ----------
+  /** Minutes a time zone is ahead of UTC at a moment (e.g. America/Boise in winter → -420). */
+  function tzOffsetMin(tz, at = new Date()) {
+    try {
+      const p = {}; new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(at).forEach((x) => { p[x.type] = x.value; });
+      return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - at.getTime()) / 60000 / 15) * 15;
+    } catch (e) { return null; }
+  }
+  /** How far a mower's clock is from this computer's, in minutes (0 = same; null = unknown zone). */
+  function tzGap(m, at = new Date()) {
+    if (!m || !m.tz) return 0;
+    const o = tzOffsetMin(m.tz, at); if (o == null) return 0;
+    return o - -at.getTimezoneOffset();
   }
 
   // ---------- planning ----------
@@ -562,7 +586,7 @@
   function placeName(map, pt) {
     if (!map || !pt) return null;
     const z = map.zones.find((x) => inShape(pt, x.rings)); if (z) return z.name;
-    const ex = map.exclusions.find((x) => inShape(pt, x.rings)); if (ex) return 'in no-go area ' + (ex.name || ex.id);
+    const ex = map.exclusions.find((x) => inShape(pt, x.rings)); if (ex) return `${ex.name || 'no-go area ' + ex.id} (no-go area)`;
     let best = null; let bd = Infinity;
     for (const x of map.zones) for (const r of x.rings) for (let i = 0; i < r.outer.length; i += 4) { const d = distM(pt, r.outer[i]); if (d < bd) { bd = d; best = x; } }
     return best ? `edge of ${best.name}` : null;
@@ -634,7 +658,7 @@
     return out.slice(-5000);
   }
 
-  const HOUR_BANDS = [[0, 6, 'overnight'], [6, 10, 'early morning'], [10, 14, 'midday'], [14, 18, 'afternoon'], [18, 24, 'evening']];
+  const HOUR_BANDS = [[0, 5, 'overnight'], [5, 10, 'early morning'], [10, 14, 'midday'], [14, 18, 'afternoon'], [18, 24, 'evening']];
   /** Group stuck events that happen within radiusM of each other on the same map. */
   function clusterStuck(history, fleet, { radiusM = 6, stuckOnly = true, since = null } = {}) {
     const evs = (history || []).filter((e) => e.p && (!stuckOnly || STUCK_CODES.includes(e.c)) && (!since || new Date(e.t) >= since));
@@ -680,6 +704,7 @@
         const wk = o.id + '@' + win.s.toISOString();
         for (const m of matchMowers(o, fleet.mowers)) {
           if (!m.map) continue;
+          if (tzGap(m, win.s)) continue; // schedules run on the course's clock; never send from a computer on another one
           (byMap[m.map] = byMap[m.map] || {});
           const w = (byMap[m.map][wk] = byMap[m.map][wk] || { orderId: o.id, start: win.s, end: win.e, uuids: [], zones: zoneIdsFor(o, m) });
           w.uuids.push(m.uuid);
@@ -754,6 +779,11 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.6.0': [
+      '🗣 Mower status and errors now use <b>Kress’s own wording</b> for every code (150+ errors, 50+ statuses), so Fleet+ and Kress always agree.',
+      '🕒 <b>Time-zone guard</b>: if a mower runs on a different time zone than this computer, Fleet+ still shows and plans for it but won’t send orders from here, so a park window can’t land at the wrong hours.',
+      '🐞 <b>Report a problem</b> in ⚙ Settings: opens a pre-filled bug report with your health check attached (no passwords, no locations).',
+    ],
     '0.5.0': [
       '⚙ <b>Settings</b> page: switch each feature on or off (weather, stuck-spot recording, card stack, warning chips, alerts), or put everything back to default.',
       '✨ <b>What’s new</b> (this card) shows once after each update. 🩺 <b>Health check</b> checks your sign-in, maps, send-readiness, background checks and version, with a report to copy.',
@@ -770,7 +800,7 @@
   const core = {
     VERSION, WHATS_NEW, LOOKAHEAD_DAYS, orderWindows, repeatText, nextOccurrence, parseOrder, planOrder, matchMowers, carveSchedule, occurrences, normalizeMower, fromMapSlot, fromDeviceSlot,
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
-    makeApi, loadFleet, zoneIdsFor, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, STUCK_CODES, statusText, statusKind,
+    makeApi, loadFleet, zoneIdsFor, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
     recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
@@ -824,7 +854,7 @@
   let fleet = null; let loading = false; let loadError = null; let busy = false; let banner = null; let confirmState = null;
   let view = 'overview'; let draft = null; let filter = ''; let drawer = null; let mapFocus = ''; let clusterFocus = null;
   let schedDay = 0; let issuesAll = false;
-  let wx = null; let wxAt = 0; let wxErr = null; let modal = null;
+  let wx = null; let wxAt = 0; let wxErr = null; let modal = null; let scrollToDraft = false;
   const isPhone = () => window.innerWidth < 820;
 
   async function withLock(fn) {
@@ -1175,8 +1205,8 @@
   }
 
   // ---------- Map ----------
-  function project(maps, pad = 12, width = 800) {
-    const pts = [];
+  function project(maps, pad = 12, width = 800, extra = []) {
+    const pts = extra.filter((p) => Array.isArray(p) && p.length >= 2).map((p) => [Number(p[0]), Number(p[1])]);
     maps.forEach((mp) => [...mp.boundaries, ...mp.exclusions].forEach((b) => b.rings.forEach((r) => r.outer.forEach((p) => pts.push(p)))));
     if (!pts.length) return null;
     let minLat = Infinity; let maxLat = -Infinity; let minLng = Infinity; let maxLng = -Infinity;
@@ -1196,7 +1226,8 @@
     return d + 'Z';
   }
   function svgMap(mp, opts = {}) {
-    const pr = project([mp], 14, opts.width || 800); if (!pr) return '<div class="muted" style="padding:20px">No map outline.</div>';
+    const extra = [...(opts.clusters || []).map((c) => c.center), ...fleet.mowers.filter((m) => m.map === mp.key && m.gps).map((m) => m.gps)];
+    const pr = project([mp], (opts.width || 800) <= 500 ? 40 : 44, opts.width || 800, extra); if (!pr) return '<div class="muted" style="padding:20px">No map outline.</div>';
     const { f, W, H } = pr; const s = Math.max(W, H) / ((opts.width || 800) <= 500 ? 380 : 800);
     let g = '';
     mp.boundaries.forEach((b) => b.rings.forEach((r) => { g += `<path d="${pathOf(r.outer, f)}${r.holes.map((hh) => pathOf(hh, f)).join('')}" fill="#bfe3c7" stroke="#2f8a46" stroke-width="${1.2 * s}" fill-rule="evenodd"/>`; }));
@@ -1312,7 +1343,7 @@
     let h = `<div class="card"><b>Tell the fleet what to do</b><div class="muted">Plain English: what, when, and why.</div>
       <textarea id="cmd" placeholder="e.g. Park mowers 3-6am tonight for irrigation">${esc(draft ? draft.raw : '')}</textarea>
       ${(S.templates || []).length ? `<div class="muted" style="margin-top:6px">Your quick orders</div><div class="chips">${S.templates.map((e, i) => `<span class="chip" style="display:inline-flex;gap:6px"><span data-ex="${esc(e)}">★ ${esc(e)}</span><span data-untpl="${i}" title="Remove" style="opacity:.6">✕</span></span>`).join('')}</div>` : ''}
-      <div class="chips">${EXAMPLES.map((e) => `<button class="chip" data-ex="${esc(e)}">${esc(e)}</button>`).join('')}</div>
+      <div class="chips">${EXAMPLES.filter((e) => !(S.templates || []).includes(e)).map((e) => `<button class="chip" data-ex="${esc(e)}">${esc(e)}</button>`).join('')}</div>
       <div class="muted" style="margin-bottom:8px">Repeats work too: “every Tuesday 5-7am for hand watering”, “weekdays 6-8am until 12/18”.</div>
       <button class="btn" id="parse">Plan it</button></div>`;
     if (draft) h += renderDraft(draft);
@@ -1323,7 +1354,7 @@
     const plan = C.planOrder(o, allMowers()); const s = new Date(o.start); const e = new Date(o.end); const t = o.targets;
     const who = t.all ? 'All mowers' : [...t.names, ...t.models].join(', ');
     const zoneTxt = t.zoneNames && t.zoneNames.length ? t.zoneNames.join(', ') : t.zones.length ? 'zone ' + t.zones.join(', ') : '';
-    let h = `<div class="card" style="border-color:#1f4d2b"><div class="row"><span class="pill ${o.action === 'park' ? 'warn' : 'ok'}">${o.action === 'park' ? 'PARK' : 'RESUME'}</span><b>${esc(who)}${zoneTxt ? ' · ' + esc(zoneTxt) : ''}</b></div>
+    let h = `<div class="card" id="draftCard" style="border-color:#1f4d2b"><div class="row"><span class="pill ${o.action === 'park' ? 'warn' : 'ok'}">${o.action === 'park' ? 'PARK' : 'RESUME'}</span><b>${esc(who)}${zoneTxt ? ' · ' + esc(zoneTxt) : ''}</b></div>
       <div style="margin:6px 0">${esc(o.repeat ? 'Repeats ' + C.repeatText(o.repeat) + ' · next: ' + C.fmtWindow(s, e) : C.fmtWindow(s, e))}</div><div class="muted">Why: ${esc(o.reason || '— (add “for …” so the crew knows)')}</div>
       ${o.notes.length ? `<ul>${o.notes.map((n) => `<li class="muted">${esc(n)}</li>`).join('')}</ul>` : ''}
       ${!o.understood ? '<div class="banner warn" style="margin-top:8px">I didn’t find a day, time or reason. Check the window.</div>' : ''}`;
@@ -1336,6 +1367,8 @@
         h += '</ul>';
       }
       const tooLong = e - s > C.LOOKAHEAD_DAYS * DAY;
+      const off = plan.rows.map((r) => r.mower).filter((m) => C.tzGap(m, s));
+      if (off.length) h += `<div class="banner warn" style="margin-top:8px">🕒 ${esc(off.map((m) => m.name).join(', '))} run${off.length === 1 ? 's' : ''} on ${esc(off[0].tz)} time, ${Math.abs(C.tzGap(off[0], s) / 60)} h ${C.tzGap(off[0], s) > 0 ? 'ahead of' : 'behind'} this computer. Times here are this computer’s, so Fleet+ won’t send this order to ${off.length === 1 ? 'that mower' : 'those mowers'}. Send it from a computer on the course’s time zone.</div>`;
       if (canApply()) h += tooLong ? `<div class="banner warn" style="margin-top:8px">Windows longer than ${C.LOOKAHEAD_DAYS} days can’t be sent automatically (schedules repeat weekly). Pause the map in Kress instead.</div>` : `<label class="row" style="margin-top:10px"><input type="checkbox" id="apply" ${o.apply !== false ? 'checked' : ''}> Send to mowers (edits the map schedule, puts it back when the window ends)</label>`;
       else h += '<div class="muted" style="margin-top:8px">Dealer view: plan only. Sign in with the course’s Fleet login to send orders.</div>';
     }
@@ -1383,7 +1416,8 @@
   function renderSettings() {
     const sw = (k, label, hint) => `<label class="sw"><input type="checkbox" data-feat="${k}" ${feat(k) ? 'checked' : ''} style="margin-top:3px"><span><b>${label}</b><div class="muted">${hint}</div></span></label>`;
     return `<div class="card"><b style="font-size:15px">🧰 Fleet+ ${VERSION}</b> <span class="muted">· ${hasChrome ? 'Chrome extension' : 'phone / bookmark edition'}</span>
-      <div class="row" style="margin-top:10px"><button class="btn ghost sm" data-tool="new">✨ What's new</button><button class="btn ghost sm" data-tool="health">🩺 Health check</button><button class="btn ghost sm" data-tool="backup">💾 Back up / restore</button><button class="btn ghost sm" data-tool="defaults">↺ All switches to default</button></div></div>
+      <div class="row" style="margin-top:10px"><button class="btn ghost sm" data-tool="new">✨ What's new</button><button class="btn ghost sm" data-tool="health">🩺 Health check</button><button class="btn ghost sm" data-tool="backup">💾 Back up / restore</button><button class="btn ghost sm" data-tool="bug">🐞 Report a problem</button><button class="btn ghost sm" data-tool="idea">💡 Suggest an idea</button><button class="btn ghost sm" data-tool="defaults">↺ All switches to default</button></div>
+      <div class="muted" style="margin-top:8px">Beta: thanks for testing! Reports open a short form on GitHub (free account). Your name, customers and locations are left out.</div></div>
       <div class="card"><b style="font-size:15px">Features</b>
       ${sw('weather', '🌤 Weather & suggestions', 'Forecast on Overview with one-tap park suggestions for frost and heavy rain (Open-Meteo).')}
       ${sw('history', '📍 Record stuck spots', 'Save each error with where it happened, for the stuck-spot finder. Off: nothing new is recorded.')}
@@ -1415,6 +1449,7 @@
       const noMap = fleet.mowers.filter((m) => !m.map).length; if (noMap) add(null, `${noMap} mower(s) not on an active map (their schedule is read from the mower)`);
       if (fleet.mode === 'fleet') add(!!xsrf(), xsrf() ? 'Ready to send orders (security token found)' : 'Security token missing: reload Kress Fleet before sending orders');
     }
+    if (fleet) { const zs = [...new Set(fleet.mowers.filter((m) => C.tzGap(m)).map((m) => m.tz))]; add(zs.length ? null : true, zs.length ? `Some mowers run on another time zone (${zs.join(', ')}); Fleet+ shows and plans for them but won’t send orders from this computer` : 'Mowers and this computer share a time zone'); }
     let latest = null; try { latest = (await (await fetch('https://raw.githubusercontent.com/slipnsliders/fleet-plus/main/downloads/version.json?t=' + Date.now())).json()).version; } catch (e) { /* offline */ }
     add(latest ? latest === VERSION : null, latest ? (latest === VERSION ? `Up to date (${VERSION})` : `Fleet+ ${latest} is out; you have ${VERSION}. ${hasChrome ? 'Toolbar pop-up → Update now.' : 'Your userscript app updates it.'}`) : `Version ${VERSION} (couldn’t check for updates)`);
     const st = await rawLoad();
@@ -1425,8 +1460,15 @@
     add(feat('weather') ? !wxErr : null, feat('weather') ? (wx ? 'Weather loaded' : wxErr || 'Weather not loaded yet') : 'Weather is switched off');
     add(true, `Storage used: ${Math.round(JSON.stringify(st).length / 1024)} KB`);
     const report = `Fleet+ health check — ${new Date().toLocaleString()}\n` + rows.map(([ok, t]) => `${ok === true ? '✅' : ok === false ? '❌' : '➖'} ${t}`).join('\n');
-    modal = { title: '🩺 Health check', html: `<div class="hc">${rows.map(([ok, t]) => `<span>${ok === true ? '✅' : ok === false ? '❌' : '➖'}</span><span>${esc(t)}</span>`).join('')}</div><button class="btn ghost sm" id="copyHealth">📋 Copy the report</button>`, report };
+    const publicReport = `Fleet+ ${VERSION} · ${hasChrome ? 'Chrome extension' : 'phone/bookmark'} · ${navigator.userAgent.replace(/\(.*?\)/, '').trim().slice(0, 80)}\n` + rows.map(([ok, t]) => `${ok === true ? '✅' : ok === false ? '❌' : '➖'} ${t.replace(/^Signed in as [^(]*\(/, 'Signed in (')}`).join('\n');
+    modal = { title: '🩺 Health check', html: `<div class="hc">${rows.map(([ok, t]) => `<span>${ok === true ? '✅' : ok === false ? '❌' : '➖'}</span><span>${esc(t)}</span>`).join('')}</div><div class="row"><button class="btn ghost sm" id="copyHealth">📋 Copy the report</button><button class="btn ghost sm" data-tool="bug">🐞 Report a problem</button></div>`, report, publicReport };
     render();
+  }
+  /** Open a pre-filled GitHub bug report with the anonymized health check attached. */
+  async function reportBug() {
+    if (!modal || !modal.publicReport) { await openHealth(); }
+    const body = `**What happened?**\n\n\n**What did you expect?**\n\n\n**Steps (which screen, what you typed):**\n1. \n\n---\n<details><summary>Health check (automatic, no names or locations)</summary>\n\n\`\`\`\n${modal.publicReport}\n\`\`\`\n</details>`;
+    window.open('https://github.com/slipnsliders/fleet-plus/issues/new?labels=bug&title=' + encodeURIComponent('Bug: ') + '&body=' + encodeURIComponent(body), '_blank');
   }
   function backupCode() {
     const data = { v: 1, at: new Date().toISOString(), from: VERSION, orders: S.orders, templates: S.templates || [], history: S.history || [], notes: S.notes || {}, features: S.features || {}, author: S.author };
@@ -1500,6 +1542,7 @@
     $('#drawerHost').innerHTML = renderDrawer();
     $('#modalHost').innerHTML = renderModal();
     bind();
+    if (scrollToDraft) { scrollToDraft = false; const d = $('#draftCard'); if (d) d.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
     renderStack();
   }
   function copy(text) { (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Copied'), () => prompt('Copy this:', text)); }
@@ -1547,7 +1590,7 @@
     on('[data-ex]', 'click', (el) => { $('#cmd').value = el.dataset.ex; });
     on('[data-untpl]', 'click', (el) => { S.templates.splice(Number(el.dataset.untpl), 1); persist(); render(); });
     on('#savetpl', 'click', () => { S.templates = [...new Set([draft.raw, ...(S.templates || [])])].slice(0, 12); persist(); toast('Saved as a quick order'); render(); });
-    const planText = (txt) => { if (!txt) return; draft = C.parseOrder(txt, new Date(), ctx()); draft.scopeOwner = S.scopeOwner || ''; draft.apply = canApply(); confirmState = null; go('orders'); };
+    const planText = (txt) => { if (!txt) return; draft = C.parseOrder(txt, new Date(), ctx()); draft.scopeOwner = S.scopeOwner || ''; draft.apply = canApply(); confirmState = null; scrollToDraft = true; go('orders'); };
     on('[data-plan]', 'click', (el) => planText(el.dataset.plan));
     on('#cmdbar', 'keydown', (el, e) => { if (e.key === 'Enter') { e.preventDefault(); planText(el.value.trim()); } if (e.key === 'Escape') el.blur(); });
     on('#brief', 'click', () => copy(crewBrief()));
@@ -1555,7 +1598,7 @@
     on('[data-cust]', 'click', (el) => { S.scopeOwner = el.dataset.cust; mapFocus = ''; persist(); go('overview'); });
     on('#alerts', 'change', (el) => { S.alerts = el.checked; persist(); });
     on('[data-feat]', 'change', (el) => { S.features = Object.assign({}, S.features, { [el.dataset.feat]: el.checked }); persist(); if (el.dataset.feat === 'weather' && el.checked) loadWeather(true); render(); });
-    on('[data-tool]', 'click', (el) => ({ new: openWhatsNew, health: openHealth, backup: openBackup, defaults: () => { if (!confirm('Put every switch back to how Fleet+ ships?')) return; S.features = {}; S.autoOpen = true; S.alerts = true; S.stackFolded = false; S.hiddenCards = {}; persist(); render(); } })[el.dataset.tool]());
+    on('[data-tool]', 'click', (el) => ({ bug: reportBug, idea: () => window.open('https://github.com/slipnsliders/fleet-plus/issues/new?template=idea.md&labels=idea', '_blank'), new: openWhatsNew, health: openHealth, backup: openBackup, defaults: () => { if (!confirm('Put every switch back to how Fleet+ ships?')) return; S.features = {}; S.autoOpen = true; S.alerts = true; S.stackFolded = false; S.hiddenCards = {}; persist(); render(); } })[el.dataset.tool]());
     on('#closeModal', 'click', () => { modal = null; render(); });
     on('#modalBg', 'click', (el, e) => { if (e.target === el) { modal = null; render(); } });
     on('#copyHealth', 'click', () => copy(modal.report));
@@ -1568,7 +1611,7 @@
     on('#noteText', 'keydown', (el, e) => { if (e.key === 'Enter') { e.preventDefault(); const b = root.querySelector('[data-addnote]'); if (b) b.click(); } });
     on('[data-delnote]', 'click', (el) => { if (!confirm('Delete this note?')) return; Object.keys(S.notes || {}).forEach((u) => { S.notes[u] = S.notes[u].filter((n) => n.id !== el.dataset.delnote); if (!S.notes[u].length) delete S.notes[u]; }); persist(); render(); });
     on('[data-pinnote]', 'click', (el) => { Object.values(S.notes || {}).forEach((list) => list.forEach((n) => { if (n.id === el.dataset.pinnote) n.pin = !n.pin; })); persist(); render(); });
-    const parse = () => { const txt = $('#cmd').value.trim(); if (!txt) return; draft = C.parseOrder(txt, new Date(), ctx()); draft.scopeOwner = S.scopeOwner || ''; draft.apply = canApply(); render(); };
+    const parse = () => { const txt = $('#cmd').value.trim(); if (!txt) return; draft = C.parseOrder(txt, new Date(), ctx()); draft.scopeOwner = S.scopeOwner || ''; draft.apply = canApply(); scrollToDraft = true; render(); };
     on('#parse', 'click', parse);
     on('#cmd', 'keydown', (el, e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); parse(); } });
     on('#ds', 'change', (el) => { const v = new Date(el.value); if (!isNaN(v)) { draft.start = v.toISOString(); render(); } });

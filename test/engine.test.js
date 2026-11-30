@@ -94,7 +94,7 @@ console.log('carve ok');
   assert.equal(st.history.length, 5);
   const cl = C.clusterStuck(st.history, fleet);
   assert.equal(cl.length, 2); assert.equal(cl[0].count, 3); assert.equal(cl[0].where, 'Target Greens');
-  assert.ok(/Range 2: 3× stuck \(wheel motor blocked ×2, trapped ×1\) at Target Greens \(GTC Range\); mostly early morning/.test(cl[0].pattern), cl[0].pattern);
+  assert.ok(/Range 2: 3× stuck \(wheel motor error ×2, trapped ×1\) at Target Greens \(GTC Range\); mostly early morning/.test(cl[0].pattern), cl[0].pattern);
   console.log('stuck ok:', cl[0].pattern, '|', cl[1].pattern);
 })();
 
@@ -189,3 +189,19 @@ console.log('carve ok');
 assert.equal(C.fmtSlot({ day: 0, startMin: 1200, durMin: 480, zones: [] }), 'Sun 8pm–4am');
 assert.equal(C.fmtSlot({ day: 1, startMin: 0, durMin: 1440, zones: [] }), 'Mon 12am–midnight');
 console.log('midnight ok');
+
+// ---- time-zone guard
+(async () => {
+  const at = new Date(2026, 11, 1, 12);
+  const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  assert.equal(C.tzGap({ tz: local }, at), 0);
+  assert.equal(C.tzOffsetMin('America/Boise', new Date(Date.UTC(2026, 11, 1, 12))), -420);
+  assert.equal(C.tzOffsetMin('America/Boise', new Date(Date.UTC(2026, 6, 1, 12))), -360);
+  const other = local === 'Asia/Tokyo' ? 'America/Boise' : 'Asia/Tokyo';
+  const fleet = { mowers: [{ uuid: 'A', name: 'A', model: 'KR236', owner: 1, map: 'K', tz: other, slots: [] }], maps: { K: {} } };
+  const o = Object.assign(C.parseOrder('park all mowers tomorrow 3-6am', new Date(2026, 10, 30, 8), {}), { id: 'x', apply: true });
+  assert.deepEqual(C.desiredWindows([o], fleet, new Date(2026, 10, 30, 8)), {}); // mismatched clock → never sent
+  fleet.mowers[0].tz = local;
+  assert.equal(Object.keys(C.desiredWindows([o], fleet, new Date(2026, 10, 30, 8))).length, 1);
+  console.log('tz guard ok (' + local + ')');
+})().catch((e) => { console.error(e); process.exit(1); });

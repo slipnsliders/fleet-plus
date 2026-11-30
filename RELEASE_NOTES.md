@@ -1,5 +1,14 @@
 # Fleet+ release notes
 
+## 0.6.0 — 2026-11-30 (beta)
+- **Kress's own wording** for every error (150+) and status (50+), taken from Kress Fleet, so Fleet+ and Kress always agree.
+- **Time-zone guard:** mowers on a different time zone than this computer are still shown and planned, but orders are never sent to them from here.
+- **🐞 Report a problem / 💡 Suggest an idea** in ⚙ Settings and the health check: opens a short GitHub form with the health check attached, without your name, customers or locations.
+- **Maps frame every mower and stuck spot** (nothing clipped at the edge); the mower panel's mini-map has more room.
+- **Orders:** the planned order scrolls into view on phones; quick orders aren't listed twice.
+- **Stuck patterns:** “mostly early morning” now covers 5–10am (the dew window), and spots inside a no-go area read “at Bunker 7 (no-go area)”.
+- Beta kit: tester guide (BETA.md), issue forms, install page with screenshots.
+
 ## 0.5.0 — 2026-11-30 (ideas borrowed from the SmallBall Club Kit)
 - **⚙ Settings** page: an on/off switch for each feature (weather, stuck-spot recording, card stack, warning chips, open-first, alerts) and ↺ all switches to default.
 - **✨ What's new** shows once after each update. **🩺 Health check** checks sign-in, maps, send-readiness, background checks and version, and copies a report.

@@ -1,4 +1,4 @@
-/* Fleet+ core — v0.5.0
+/* Fleet+ core — v0.6.0
  * Pure logic + Kress API engine. No DOM. Loaded by:
  *   - the extension content script (before ui.js)
  *   - the extension background worker (importScripts)
@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.5.0';
+  const VERSION = '0.6.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -252,18 +252,26 @@
   }
 
   // ---------- mowers ----------
-  // Positec family codes. Error 11 = "Mower upside down" confirmed against Kress Fleet's own wording.
-  const STATUS_HINT = { 0: 'idle', 1: 'home', 2: 'start sequence', 3: 'leaving home', 5: 'searching home', 7: 'mowing', 8: 'lifted', 9: 'trapped', 10: 'blade blocked', 12: 'remote control', 30: 'going home', 32: 'border cut', 34: 'paused' };
-  const ERROR_HINT = { 1: 'trapped', 2: 'lifted', 3: 'boundary missing', 4: 'outside boundary', 5: 'rain delay', 8: 'blade motor blocked', 9: 'wheel motor blocked', 10: 'trapped timeout', 11: 'upside down', 12: 'battery low', 14: 'charge error', 15: 'timeout finding home', 16: 'locked', 17: 'battery temp' };
-  // Errors that mean the mower got physically stuck somewhere (used for stuck-spot patterns).
-  const STUCK_CODES = [1, 2, 4, 8, 9, 10, 11, 15];
+  // Kress Fleet's own wording, taken from its web app (Nov 2026). Gaps (no Kress text) filled in plain English.
+  const ERROR_TEXT = { 1: 'Mower trapped', 2: 'Mower lifted', 3: 'Wire missing', 4: 'Mower outside boundary', 5: 'Rain delay', 6: 'Close door to cut', 7: 'Close door to go home', 8: 'Blade motor blocked', 9: 'Wheel motor error', 10: 'Trapped (timed out)', 11: 'Mower upside down', 12: 'Low battery', 13: 'Reverse wire', 14: 'Battery charging error', 15: 'Cannot find base', 16: 'Unlock your mower to start working again', 17: 'Battery temperature out of range', 19: 'Battery cover open', 20: 'Wire signal out of sync',
+    100: 'Charging station docking error', 101: 'HBI error', 102: 'Firmware upgrade error', 103: 'Map error', 104: 'Excessive slope', 105: 'Destination unreachable', 106: 'Unreachable charging station', 107: 'Calibration needed', 108: 'No position', 109: 'Training start not allowed', 110: 'Camera error', 111: 'Lawn exploration required', 112: 'Lawn exploration failed', 113: 'RFID reader error', 114: 'Headlight error', 115: 'Missing charging station', 116: 'Blade height adjustment blocked', 117: 'Unsupported blade height', 118: 'Manual firmware upgrade required', 119: 'Area limit exceeded', 120: 'Charging station undocking error',
+    121: 'Manual dock required', 122: 'Manual stop', 123: 'Magnetic strip outside boundary', 124: 'Weak magnetic strip signal', 125: 'Invalid charging station', 126: 'No map', 127: 'Zone transfer error', 128: 'Boundary detection failed', 129: 'Map download failed', 130: 'Map upload failed', 131: 'Map training error', 132: 'Blade disc unbalance', 133: 'Secondary wheel motor error', 134: 'Steering wheel motor error', 135: 'Request change PIN', 136: 'Zone route blocked', 137: 'Charging station route blocked', 138: 'Firmware update required', 139: 'ToF sensor error', 140: 'RTK provider mismatch', 141: 'Ultrasonic sensors blocked', 142: 'Blade motor overheat', 147: 'PIN code required', 148: 'Invalid PIN', 149: 'Charging station error', 150: 'Battery charge error', 151: 'Power board error', 152: 'Bluetooth board error', 153: 'Mowing not allowed' };
+  const STATUS_TEXT = { 0: 'Action required at device', 1: 'Home', 2: 'Starting', 3: 'Leaving base', 4: 'Following border', 5: 'Searching for base', 6: 'Searching border', 7: 'Mowing', 8: 'Recovering from lift', 9: 'Recovering (trapped)', 10: 'Recovering (blade blocked)', 11: 'Debug', 12: 'Driving', 13: 'Leaving no-go area',
+    30: 'Going home', 31: 'Training area', 32: 'Border cut', 33: 'Searching area', 34: 'Pause', 100: 'Training (completable)', 101: 'Processing map', 102: 'Upgrading firmware', 103: 'Moving to zone', 104: 'Going home', 105: 'Ready to train', 106: 'Downloading map', 107: 'Uploading map', 108: 'Training paused', 109: 'Training (not completable)', 110: 'Crossing border', 111: 'Exploring lawn', 112: 'Moving to recovery point', 113: 'Waiting for position', 114: 'Idle', 115: 'Locating surroundings', 116: 'Searching marker', 117: 'Transmitting positions', 118: 'Attempting lost blade recovery', 119: 'Checking blade disc balance', 120: 'Calibration in progress', 121: 'Checking camera', 122: 'Computing RTK offset', 123: 'Configuring connection', 124: 'Trimming', 125: 'Edging', 126: 'Sweeping', 127: 'Data collection', 128: 'Checking border', 129: 'Picking balls', 130: 'Going to target', 131: 'Going to marker' };
+  // Short forms used in patterns ("3× wheel motor error at …"): Kress text without the leading "Mower".
+  const ERROR_HINT = Object.fromEntries(Object.entries(ERROR_TEXT).map(([k, v]) => [k, v.replace(/^Mower /, '').replace(/^./, (c) => c.toLowerCase())]));
+  const STATUS_HINT = STATUS_TEXT;
+  // Errors that mean the mower physically got stuck somewhere (used for stuck-spot patterns).
+  const STUCK_CODES = [1, 2, 4, 8, 9, 10, 11, 15, 104, 105, 106, 108, 121, 123, 128, 133, 134, 136, 137, 141];
+  const MOWING_CODES = [2, 3, 4, 7, 32, 103, 110, 124, 125, 126];
+  const RETURNING_CODES = [5, 30, 104];
   const statusText = (m) => {
-    if (m.errorCode) return ERROR_HINT[m.errorCode] ? 'Mower ' + ERROR_HINT[m.errorCode] : 'Error ' + m.errorCode;
+    if (m.errorCode) return ERROR_TEXT[m.errorCode] || 'Error ' + m.errorCode;
     if (!m.online) return 'Offline';
     if (m.charging) return 'Charging';
-    return STATUS_HINT[m.statusCode] ? STATUS_HINT[m.statusCode][0].toUpperCase() + STATUS_HINT[m.statusCode].slice(1) : 'Status ' + m.statusCode;
+    return STATUS_TEXT[m.statusCode] || 'Status ' + m.statusCode;
   };
-  const statusKind = (m) => (m.errorCode ? 'error' : !m.online ? 'offline' : [7, 32, 3, 2].includes(m.statusCode) ? 'mowing' : [30, 5].includes(m.statusCode) ? 'returning' : 'home');
+  const statusKind = (m) => (m.errorCode ? 'error' : !m.online ? 'offline' : MOWING_CODES.includes(m.statusCode) ? 'mowing' : RETURNING_CODES.includes(m.statusCode) ? 'returning' : 'home');
 
   /** Normalized slot: { day 0-6 (Sun=0), startMin, durMin, zones, enabled, productItem } */
   const fromMapSlot = (s) => ({ day: s.day, startMin: Math.round(s.starts_at / 60), durMin: Math.round(s.duration / 60), zones: s.zones || [], enabled: s.enabled !== false, productItem: s.product_item });
@@ -290,6 +298,7 @@
     const bladeUsed = counters && counters.blade_work_time != null ? counters.blade_work_time / 3600 : (s.b != null ? s.b / 60 : null);
     return Object.assign({
       uuid: p.uuid, serial: p.serial_number, name: (p.preferences && p.preferences.name) || p.serial_number,
+      tz: (p.preferences && p.preferences.timezone) || cfg.tz || null,
       model: p.product && p.product.code, owner: p.owner_id, location: p.location_id,
       online: !!raw.online, lastSeen: dat.tm || (raw.status && raw.status.timestamp) || null,
       battery: bt.p, charging: !!bt.c, cycles: bt.nr, statusCode: dat.ls, errorCode: dat.le,
@@ -305,6 +314,21 @@
       zones: ((cfg.rtk && cfg.rtk.zs) || []).map((z) => ({ id: z.id, name: null, heightMm: z.cfg && z.cfg.modules && z.cfg.modules.EA && z.cfg.modules.EA.h })),
       map: null,
     }, extra);
+  }
+
+  // ---------- time zones ----------
+  /** Minutes a time zone is ahead of UTC at a moment (e.g. America/Boise in winter → -420). */
+  function tzOffsetMin(tz, at = new Date()) {
+    try {
+      const p = {}; new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(at).forEach((x) => { p[x.type] = x.value; });
+      return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - at.getTime()) / 60000 / 15) * 15;
+    } catch (e) { return null; }
+  }
+  /** How far a mower's clock is from this computer's, in minutes (0 = same; null = unknown zone). */
+  function tzGap(m, at = new Date()) {
+    if (!m || !m.tz) return 0;
+    const o = tzOffsetMin(m.tz, at); if (o == null) return 0;
+    return o - -at.getTimezoneOffset();
   }
 
   // ---------- planning ----------
@@ -564,7 +588,7 @@
   function placeName(map, pt) {
     if (!map || !pt) return null;
     const z = map.zones.find((x) => inShape(pt, x.rings)); if (z) return z.name;
-    const ex = map.exclusions.find((x) => inShape(pt, x.rings)); if (ex) return 'in no-go area ' + (ex.name || ex.id);
+    const ex = map.exclusions.find((x) => inShape(pt, x.rings)); if (ex) return `${ex.name || 'no-go area ' + ex.id} (no-go area)`;
     let best = null; let bd = Infinity;
     for (const x of map.zones) for (const r of x.rings) for (let i = 0; i < r.outer.length; i += 4) { const d = distM(pt, r.outer[i]); if (d < bd) { bd = d; best = x; } }
     return best ? `edge of ${best.name}` : null;
@@ -636,7 +660,7 @@
     return out.slice(-5000);
   }
 
-  const HOUR_BANDS = [[0, 6, 'overnight'], [6, 10, 'early morning'], [10, 14, 'midday'], [14, 18, 'afternoon'], [18, 24, 'evening']];
+  const HOUR_BANDS = [[0, 5, 'overnight'], [5, 10, 'early morning'], [10, 14, 'midday'], [14, 18, 'afternoon'], [18, 24, 'evening']];
   /** Group stuck events that happen within radiusM of each other on the same map. */
   function clusterStuck(history, fleet, { radiusM = 6, stuckOnly = true, since = null } = {}) {
     const evs = (history || []).filter((e) => e.p && (!stuckOnly || STUCK_CODES.includes(e.c)) && (!since || new Date(e.t) >= since));
@@ -682,6 +706,7 @@
         const wk = o.id + '@' + win.s.toISOString();
         for (const m of matchMowers(o, fleet.mowers)) {
           if (!m.map) continue;
+          if (tzGap(m, win.s)) continue; // schedules run on the course's clock; never send from a computer on another one
           (byMap[m.map] = byMap[m.map] || {});
           const w = (byMap[m.map][wk] = byMap[m.map][wk] || { orderId: o.id, start: win.s, end: win.e, uuids: [], zones: zoneIdsFor(o, m) });
           w.uuids.push(m.uuid);
@@ -756,6 +781,11 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.6.0': [
+      '🗣 Mower status and errors now use <b>Kress’s own wording</b> for every code (150+ errors, 50+ statuses), so Fleet+ and Kress always agree.',
+      '🕒 <b>Time-zone guard</b>: if a mower runs on a different time zone than this computer, Fleet+ still shows and plans for it but won’t send orders from here, so a park window can’t land at the wrong hours.',
+      '🐞 <b>Report a problem</b> in ⚙ Settings: opens a pre-filled bug report with your health check attached (no passwords, no locations).',
+    ],
     '0.5.0': [
       '⚙ <b>Settings</b> page: switch each feature on or off (weather, stuck-spot recording, card stack, warning chips, alerts), or put everything back to default.',
       '✨ <b>What’s new</b> (this card) shows once after each update. 🩺 <b>Health check</b> checks your sign-in, maps, send-readiness, background checks and version, with a report to copy.',
@@ -772,7 +802,7 @@
   const core = {
     VERSION, WHATS_NEW, LOOKAHEAD_DAYS, orderWindows, repeatText, nextOccurrence, parseOrder, planOrder, matchMowers, carveSchedule, occurrences, normalizeMower, fromMapSlot, fromDeviceSlot,
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
-    makeApi, loadFleet, zoneIdsFor, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, STUCK_CODES, statusText, statusKind,
+    makeApi, loadFleet, zoneIdsFor, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
     recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;

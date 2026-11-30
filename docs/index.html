@@ -1,41 +1,69 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Fleet+ for Kress Fleet</title>
+<title>Fleet+ for Kress Fleet (beta)</title>
+<meta name="description" content="One screen for your whole robotic mower fleet on Kress Fleet: every map, plain-English park orders, stuck-spot patterns, weather and maintenance.">
 <style>
-body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:720px;margin:0 auto;padding:20px;color:#1b1f1b;background:#f6f7f5;line-height:1.5}
-h1{color:#1f4d2b;margin-bottom:4px}h2{margin-top:28px;color:#1f4d2b}.card{background:#fff;border:1px solid #e1e5df;border-radius:12px;padding:16px;margin:12px 0}
-a.btn{display:inline-block;background:#1f4d2b;color:#fff;text-decoration:none;padding:10px 16px;border-radius:24px;font-weight:700}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;color:#1b1f1b;background:#f3f5f2;line-height:1.5}
+.wrap{max-width:1040px;margin:0 auto;padding:20px}
+header{background:#173d22;color:#fff}header .wrap{padding:36px 20px}
+h1{margin:0;font-size:34px}h1 small{font-size:14px;background:#2f6b3e;border-radius:999px;padding:3px 10px;margin-left:10px;vertical-align:middle}
+.lead{font-size:18px;opacity:.9;max-width:680px}
+h2{color:#1f4d2b;margin-top:34px}.card{background:#fff;border:1px solid #e1e5df;border-radius:12px;padding:16px 18px;margin:12px 0}
+a.btn{display:inline-block;background:#1f4d2b;color:#fff;text-decoration:none;padding:11px 18px;border-radius:24px;font-weight:700;margin:4px 6px 4px 0}
+a.btn.ghost{background:#fff;color:#1f4d2b;border:1px solid #1f4d2b}
+.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.shots figure{margin:0;background:#fff;border:1px solid #e1e5df;border-radius:12px;overflow:hidden}.shots img{width:100%;display:block;border-bottom:1px solid #eee}
+.shots figcaption{padding:8px 12px;font-size:14px;color:#445}
+.phones{display:flex;gap:14px;flex-wrap:wrap}.phones figure{width:220px}
+.feat{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}.feat div{background:#fff;border:1px solid #e1e5df;border-radius:12px;padding:12px 14px}.feat b{display:block}
 ol li{margin:6px 0}.muted{color:#6b756b;font-size:14px}code{background:#eef1ed;padding:1px 5px;border-radius:4px}
 </style></head><body>
-<h1>Fleet+ for Kress Fleet</h1>
-<div class="muted">Plain-English mowing orders on fleet.kress.com. Uses your own Kress login; nothing is sent anywhere else. Updates itself.</div>
+<header><div class="wrap"><h1>Fleet+ <small>beta</small></h1>
+<p class="lead">One screen for your whole robotic fleet on Kress Fleet. Every map at once, park orders in plain English (“park all mowers 3-6am tonight for irrigation”), stuck-spot patterns, weather and maintenance. Free, runs in your browser, updates itself.</p>
+<a class="btn" style="background:#fff;color:#173d22" href="#install">Install</a><a class="btn ghost" style="background:transparent;color:#fff;border-color:#fff" href="https://github.com/slipnsliders/fleet-plus/blob/main/BETA.md">Tester guide</a></div></header>
+<div class="wrap">
 
-<h2>Phone or iPad</h2>
-<div class="card"><ol>
-<li>Install a userscript app: <b>Userscripts</b> (iPhone/iPad, App Store, then turn it on in Safari → Extensions) or <b>Tampermonkey</b> (Android, in Firefox or Edge).</li>
-<li>Tap <a class="btn" href="https://raw.githubusercontent.com/slipnsliders/fleet-plus/main/downloads/Fleet-Plus.user.js">Install Fleet+</a> and accept the install.</li>
-<li>Open <code>fleet.kress.com</code> and sign in. Tap the green <b>Fleet+</b> button.</li></ol>
-<p class="muted">Updates arrive through the userscript app on their own.</p></div>
+<h2>What it does</h2>
+<div class="feat">
+<div><b>🗺 Every map at once</b>Overview and maps for all your locations, with mowers, base stations, no-go areas.</div>
+<div><b>✎ Plain-English orders</b>Park for irrigation, aerification, events, frost. One-off or repeating. Shows exactly what it blocks, sends after you confirm, puts the schedule back after.</div>
+<div><b>📍 Stuck-spot finder</b>“Hole 7: 7× stuck at the greenside bunker, mostly early morning.” Export to Google Earth.</div>
+<div><b>▦ Week schedule</b>Every mower on every map, with park orders on top.</div>
+<div><b>🌤 Weather</b>Frost and heavy-rain warnings with one-tap park suggestions.</div>
+<div><b>🔧 Maintenance</b>Blade hours left, charge cycles, firmware, worst first. Mower notes.</div>
+</div>
 
-<h2>Computer (Chrome or Edge)</h2>
-<div class="card"><ol>
+<h2>Screenshots <span class="muted">(sample course)</span></h2>
+<div class="shots">
+<figure><img src="img/01-desktop-overview.png" alt="Overview"><figcaption>Overview: every map, weather, orders, warning chips</figcaption></figure>
+<figure><img src="img/02-desktop-all-maps.png" alt="All maps"><figcaption>All maps with mowers and stuck spots</figcaption></figure>
+<figure><img src="img/04-desktop-issues-stuck-spots.png" alt="Stuck spots"><figcaption>Stuck-spot patterns</figcaption></figure>
+<figure><img src="img/05-desktop-schedule.png" alt="Schedule"><figcaption>Week schedule with park orders</figcaption></figure>
+<figure><img src="img/08-desktop-mower-panel.png" alt="Mower panel"><figcaption>Mower details, mini-map and notes</figcaption></figure>
+<figure><img src="img/10-desktop-card-stack-on-kress.png" alt="Card stack"><figcaption>Alerts on Kress pages</figcaption></figure>
+</div>
+<div class="phones" style="margin-top:14px">
+<figure class="shots" style="display:block"><img src="img/11-phone-now.png" alt="Phone overview" style="width:100%"></figure>
+<figure class="shots" style="display:block"><img src="img/13-phone-map.png" alt="Phone map" style="width:100%"></figure>
+<figure class="shots" style="display:block"><img src="img/14-phone-orders.png" alt="Phone orders" style="width:100%"></figure>
+</div>
+
+<h2 id="install">Install</h2>
+<div class="card"><b>Computer (Chrome or Edge)</b><ol>
 <li>Download <a class="btn" href="https://github.com/slipnsliders/fleet-plus/raw/main/downloads/Fleet-Plus.zip">Fleet-Plus.zip</a> and unzip it so the folder is <code>Downloads/Fleet-Plus</code>.</li>
-<li>Go to <code>chrome://extensions</code>, turn on <b>Developer mode</b>, click <b>Load unpacked</b> and pick that folder.</li>
-<li>Open fleet.kress.com. The <b>Fleet+</b> button is bottom-right.</li></ol>
-<p class="muted">It checks for new releases every 3 hours and updates itself (keep it in Downloads/Fleet-Plus). While Chrome is open it also sends due park windows and restores schedules when orders end.</p></div>
+<li>Open <code>chrome://extensions</code> (or <code>edge://extensions</code>), turn on <b>Developer mode</b>, click <b>Load unpacked</b> and pick that folder.</li>
+<li>Open fleet.kress.com and sign in. Fleet+ opens on the home page; the green <b>Fleet+</b> button is bottom-right everywhere else.</li>
+<li>Optional: pin Fleet+ to the toolbar (puzzle-piece icon) and press <b>Turn on desktop alerts</b>.</li></ol>
+<p class="muted">Updates itself every few hours (keep it in Downloads/Fleet-Plus). While Chrome is open it also sends due park windows and restores schedules when orders end.</p></div>
+<div class="card"><b>Phone or iPad</b><ol>
+<li>Install <b>Userscripts</b> (iPhone/iPad, App Store; then Settings → Safari → Extensions → turn it on) or <b>Tampermonkey</b> (Android, in Firefox or Edge).</li>
+<li>Tap <a class="btn" href="https://raw.githubusercontent.com/slipnsliders/fleet-plus/main/downloads/Fleet-Plus.user.js">Install Fleet+</a> and accept.</li>
+<li>Open fleet.kress.com, sign in, tap <b>Fleet+</b>.</li></ol>
+<p class="muted">Updates arrive through the app.</p></div>
 
-<h2>What's inside</h2>
+<h2>Safe by design</h2>
 <div class="card"><ul>
-<li><b>Overview</b>: every map and mower at once, weather with frost/rain suggestions, one-tap crew brief.</li>
-<li><b>Map</b>: all maps side by side with mowers, base stations, no-go areas and stuck spots.</li>
-<li><b>Issues</b>: errors now, stuck-spot patterns (“3× stuck at Target Greens, mostly early morning”), mowers not reporting, KML export for Google Earth.</li>
-<li><b>Schedule</b>: a week of every mower on every map, with park orders on top.</li>
-<li><b>Orders</b>: plain-English park orders, one-off or repeating, sent to the mowers after you confirm.</li>
-<li><b>Maintenance</b>: blade hours left, charge cycles, work hours, firmware, worst first.</li>
-<li><b>Customers</b> (dealer logins): health of every customer fleet.</li></ul></div>
-
-<h2>What to type</h2>
-<div class="card"><ul>
-<li>Park all mowers 3-6am tonight for irrigation</li><li>Skip mowing tomorrow for aerification</li>
-<li>Park the Target Greens Saturday 8am-2pm for the member-guest</li><li>Park zone 3 Friday for topdressing</li><li>Park mowers every Tuesday 5-7am for hand watering</li><li>No mowing weekdays 6-8am until 12/18 for syringing</li><li>Resume all mowers</li></ul>
-<p class="muted">Fleet+ shows the exact schedule edit and asks before sending. It puts the original schedule back when the window ends, and won't overwrite changes someone made in the Kress app. Sending needs a Fleet commander login; dealer logins can plan only.</p></div>
-</body></html>
+<li>Nothing changes on your mowers until you confirm an order, and you see the exact schedule edit first.</li>
+<li>Fleet+ puts the original schedule back when the order ends, and stops (instead of overwriting) if someone changed the schedule in Kress meanwhile.</li>
+<li>It runs with your own Kress login and only talks to Kress, Open-Meteo (weather) and GitHub (updates). Orders, notes and history stay on your device.</li></ul>
+<p class="muted">Beta software. Not affiliated with Kress or Positec. Problems or ideas: ⚙ Settings → 🐞 Report a problem / 💡 Suggest an idea, or <a href="https://github.com/slipnsliders/fleet-plus/issues">GitHub issues</a>.</p></div>
+</div></body></html>

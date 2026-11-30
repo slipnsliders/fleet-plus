@@ -1,0 +1,40 @@
+# Fleet+ beta: tester guide
+
+Thanks for testing Fleet+! It's a free add-on for **Kress Fleet** (fleet.kress.com) that gives superintendents one screen for the whole robotic fleet: every map at once, plain-English park orders, stuck-spot patterns, weather, maintenance.
+
+## What you need
+- A **Kress Fleet login** for your course (a "Fleet commander" login can send orders; a dealer login can plan only).
+- **Computer:** Chrome or Edge. **Phone/iPad:** the Userscripts app (iPhone/iPad, App Store) or Tampermonkey (Android, in Firefox or Edge).
+
+## Install
+Follow the install page: https://slipnsliders.github.io/fleet-plus/ (or `docs/index.html` in this repo). Fleet+ updates itself after that.
+
+## What to try (about 15 minutes)
+1. **Overview:** does every map and mower show up, with the right status and battery?
+2. **Map:** do your maps look right? Are mowers where you'd expect?
+3. **Schedule:** does the week match what you set in Kress?
+4. **Orders (safe test):** type *“Park all mowers 3-6am tonight for irrigation”* and press **Plan it**. Check **What this blocks** matches your schedule. You can **untick “Send to mowers”** to save it as a plan only.
+5. **Orders (real test, when you're ready):** pick a mower that isn't critical, park it for an hour, check the change in Kress, then **Cancel & restore** and check Kress again.
+6. **Maintenance:** do blade hours left match Kress's Maintenance page?
+7. **⚙ Settings → 🩺 Health check:** everything ✅?
+
+## How it changes your mowers (and how to undo it)
+- Fleet+ only changes anything when you **confirm an order**. It shows the exact schedule change first.
+- It edits the map's weekly schedule for that window and **puts the original back** when the window ends (or when you cancel).
+- If someone changes the schedule in Kress while an order is active, Fleet+ **stops and asks**; it won't overwrite their change.
+- Mowers on a different time zone than your computer are never sent orders from that computer.
+- To undo everything: Orders → **Cancel & restore** on each order, or type *“Resume all mowers”*.
+
+## Privacy
+- Fleet+ runs in your browser with your own Kress login. It talks to **Kress** (your data), **Open-Meteo** (weather for your course's location) and **GitHub** (update checks). Nothing else, no accounts, no tracking.
+- Orders, notes and stuck-spot history stay **on your device**. 💾 Back up / restore moves them between devices with a code you control.
+- 🐞 Report a problem leaves out your name, customers and locations.
+
+## Report problems and ideas
+⚙ Settings → **🐞 Report a problem** or **💡 Suggest an idea** (opens a short form on GitHub; free account). Or text/email Benton the 🩺 health check report.
+
+## Known limits (beta)
+- Stuck-spot patterns start empty: Fleet+ records errors from the day you install it (more often with the computer extension running).
+- Orders more than 6 days long, or windows more than 6 days out, are saved and sent automatically when they're within 6 days.
+- Restoring after an order ends happens while Chrome is open with the extension, or the next time Fleet+ opens on that device.
+- Not affiliated with Kress or Positec.
