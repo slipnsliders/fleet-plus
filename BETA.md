@@ -7,7 +7,7 @@ Thanks for testing Fleet+! It's a free add-on for **Kress Fleet** (fleet.kress.c
 - **Computer:** Chrome or Edge. **Phone/iPad:** the Userscripts app (iPhone/iPad, App Store) or Tampermonkey (Android, in Firefox or Edge).
 
 ## Install
-Follow the install page: https://slipnsliders.github.io/fleet-plus/ (or `docs/index.html` in this repo). Fleet+ updates itself after that.
+Follow **Install** on the project page: https://github.com/slipnsliders/fleet-plus#install (two minutes on a computer, three on a phone). Fleet+ updates itself after that.
 
 ## What to try (about 15 minutes)
 1. **Overview:** does every map and mower show up, with the right status and battery?
