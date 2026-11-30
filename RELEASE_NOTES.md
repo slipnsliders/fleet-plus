@@ -1,5 +1,14 @@
 # Fleet+ release notes
 
+## 0.5.0 — 2026-11-30 (ideas borrowed from the SmallBall Club Kit)
+- **⚙ Settings** page: an on/off switch for each feature (weather, stuck-spot recording, card stack, warning chips, open-first, alerts) and ↺ all switches to default.
+- **✨ What's new** shows once after each update. **🩺 Health check** checks sign-in, maps, send-readiness, background checks and version, and copies a report.
+- **💾 Back up / restore**: one code or file with orders, quick orders, stuck-spot history and notes; restoring adds to what's there.
+- **📝 Mower notes** in the mower panel, with pins.
+- **🏷 Warning chips** on mower rows (blade due, silent, low battery, parked, notes) and a **Problems only** switch on Overview.
+- **🗂 Card stack** on Kress pages: mowers in error and active park orders above the Fleet+ button (which shows the error count). ▾ folds, ✕ hides one until something changes.
+- **Fix:** slots that run past midnight read correctly (8pm–4am, not 8pm–midnight).
+
 ## 0.4.0 — 2026-11-30
 - **Repeating orders:** “every Tuesday 5-7am for hand watering”, “weekdays 6-8am until 12/18”, “on Mondays and Thursdays”. Fleet+ edits the schedule before each window and puts it back after.
 - **Command bar** at the top of every desktop screen (press **/**), and **quick orders**: save any wording as a one-tap chip.

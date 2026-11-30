@@ -29,7 +29,7 @@ async function tick() {
     let fleet;
     try { fleet = await C.loadFleet(api); } catch (e) { return; } // not signed in; try next tick
     const st = Object.assign({ orders: [], maps: {}, history: [], events: [] }, (await chrome.storage.local.get(KEY))[KEY]);
-    const added = C.recordSnapshot(st, fleet);
+    const added = st.features && st.features.history === false ? [] : C.recordSnapshot(st, fleet);
     let changed = []; let bad = [];
     if (fleet.mode === 'fleet') {
       const work = st.orders.some((o) => o.apply && !o.cancelled) || Object.keys(st.maps || {}).length;
@@ -42,6 +42,7 @@ async function tick() {
     // Merge into the freshest copy so edits made in the app meanwhile aren't lost.
     const fresh = Object.assign({ orders: [], maps: {}, history: [], events: [] }, (await chrome.storage.local.get(KEY))[KEY]);
     fresh.history = C.mergeHistory(fresh.history, st.history);
+    fresh.lastTick = new Date().toISOString();
     if (fleet.mode === 'fleet') fresh.maps = st.maps;
     if (changed.length) {
       fresh.events = [...changed.map((r) => ({ at: new Date().toISOString(), text: `(background) ${r.kind === 'apply' ? 'Applied park window to' : 'Restored schedule on'} ${r.mapName}` })), ...(fresh.events || [])].slice(0, 200);

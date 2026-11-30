@@ -184,3 +184,8 @@ console.log('carve ok');
   assert.deepEqual(servers.K1.slots.map((x) => x.zones.join('/')), ['1']); // Target Greens (3) carved out for the whole day, Tee kept
   console.log('zones-per-map ok');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// ---- slot crossing midnight reads correctly
+assert.equal(C.fmtSlot({ day: 0, startMin: 1200, durMin: 480, zones: [] }), 'Sun 8pm–4am');
+assert.equal(C.fmtSlot({ day: 1, startMin: 0, durMin: 1440, zones: [] }), 'Mon 12am–midnight');
+console.log('midnight ok');

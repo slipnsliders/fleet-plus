@@ -1,4 +1,4 @@
-/* Fleet+ core — v0.4.0
+/* Fleet+ core — v0.5.0
  * Pure logic + Kress API engine. No DOM. Loaded by:
  *   - the extension content script (before ui.js)
  *   - the extension background worker (importScripts)
@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.4.0';
+  const VERSION = '0.5.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -56,7 +56,8 @@
     }
     return sameDay ? `${fmtDay(s)} ${fmtTime(s)}–${fmtTime(e)}` : `${fmtDay(s)} ${fmtTime(s)} → ${fmtDay(e)} ${fmtTime(e)}`;
   }
-  const minToClock = (min) => (min >= 1440 ? 'midnight' : fmtTime(new Date(2000, 0, 1, 0, min)));
+  // Minutes from midnight → clock. Past midnight wraps (a slot 8pm + 8 h ends at 4am).
+  const minToClock = (min) => (min === 1440 ? 'midnight' : fmtTime(new Date(2000, 0, 1, 0, min % 1440)));
   const fmtSlot = (s) => `${DAYNAMES[s.day] || '?'} ${minToClock(s.startMin)}–${minToClock(s.startMin + s.durMin)}${s.zones.length ? ' z' + s.zones.join('/') : ''}`;
 
   function toMinutes(h, m, ap) {
@@ -753,8 +754,23 @@
     return lines;
   }
 
+  // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
+  const WHATS_NEW = {
+    '0.5.0': [
+      '⚙ <b>Settings</b> page: switch each feature on or off (weather, stuck-spot recording, card stack, warning chips, alerts), or put everything back to default.',
+      '✨ <b>What’s new</b> (this card) shows once after each update. 🩺 <b>Health check</b> checks your sign-in, maps, send-readiness, background checks and version, with a report to copy.',
+      '💾 <b>Back up / restore</b>: one code or file with your orders, quick orders, stuck-spot history and notes. Move them between your phone and computer.',
+      '📝 <b>Mower notes</b>: open a mower and jot down what you noticed (blade guard, wheel wear…). Pin the important ones.',
+      '🏷 <b>Warning chips</b> on every mower row (🪒 blade due, 📴 silent, 🔋 low battery, ⏸ parked, 📝 notes) and a <b>Problems only</b> switch on Overview.',
+      '🗂 <b>Card stack</b> on Kress pages: mowers in error and active park orders sit above the Fleet+ button. ▾ folds them, ✕ hides one until something changes.',
+    ],
+    '0.4.0': [
+      'Repeating orders (“every Tuesday 5-7am for hand watering”), the command bar (press /), quick orders, weather suggestions, crew brief, dealer Customers page, KML export, mower mini-map, desktop alerts.',
+    ],
+  };
+
   const core = {
-    VERSION, LOOKAHEAD_DAYS, orderWindows, repeatText, nextOccurrence, parseOrder, planOrder, matchMowers, carveSchedule, occurrences, normalizeMower, fromMapSlot, fromDeviceSlot,
+    VERSION, WHATS_NEW, LOOKAHEAD_DAYS, orderWindows, repeatText, nextOccurrence, parseOrder, planOrder, matchMowers, carveSchedule, occurrences, normalizeMower, fromMapSlot, fromDeviceSlot,
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
     makeApi, loadFleet, zoneIdsFor, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, STUCK_CODES, statusText, statusKind,
     recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,

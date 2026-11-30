@@ -1,4 +1,4 @@
-/* Fleet+ app — v0.4.0. Needs core.js loaded first (FleetPlusCore).
+/* Fleet+ app — v0.5.0. Needs core.js loaded first (FleetPlusCore).
  * Desktop: full-screen command center with a left menu. Phone: same data, bottom tabs.
  */
 (function () {
@@ -18,13 +18,15 @@
   const hasChrome = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
   const rawLoad = async () => { try { if (hasChrome) return (await chrome.storage.local.get(KEY))[KEY] || {}; return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
   const rawSave = async (v) => { try { if (hasChrome) await chrome.storage.local.set({ [KEY]: v }); else localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* blocked */ } };
-  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true };
+  const FEATURE_DEFAULTS = { weather: true, history: true, stack: true, chips: true };
+  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, problemsOnly: false };
+  const feat = (k) => (S.features && k in S.features ? S.features[k] : FEATURE_DEFAULTS[k]) !== false;
   let S = Object.assign({}, DEFAULTS);
   let mapsDirty = false;
   /** Save without clobbering what the background worker wrote meanwhile. */
   async function persist() {
     const fresh = Object.assign({}, DEFAULTS, await rawLoad());
-    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false });
+    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, problemsOnly: !!S.problemsOnly });
     out.history = C.mergeHistory(fresh.history, S.history);
     const evs = {}; [...(fresh.events || []), ...(S.events || [])].forEach((e) => { evs[e.at + e.text] = e; });
     out.events = Object.values(evs).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 200);
@@ -46,7 +48,7 @@
   let fleet = null; let loading = false; let loadError = null; let busy = false; let banner = null; let confirmState = null;
   let view = 'overview'; let draft = null; let filter = ''; let drawer = null; let mapFocus = ''; let clusterFocus = null;
   let schedDay = 0; let issuesAll = false;
-  let wx = null; let wxAt = 0; let wxErr = null;
+  let wx = null; let wxAt = 0; let wxErr = null; let modal = null;
   const isPhone = () => window.innerWidth < 820;
 
   async function withLock(fn) {
@@ -65,12 +67,14 @@
       S = Object.assign({}, DEFAULTS, await rawLoad());
       fleet = await C.loadFleet(api);
       if (!S.author && fleet.actor) S.author = [fleet.actor.name, fleet.actor.surname].filter(Boolean).join(' ');
-      C.recordSnapshot(S, fleet);
+      if (feat('history')) C.recordSnapshot(S, fleet);
       if (sync && fleet.mode === 'fleet') await syncSchedules();
       await persist();
     } catch (e) { loadError = e.message || String(e); }
     loading = false; render();
-    if (fleet) loadWeather();
+    if (fleet && feat('weather')) loadWeather();
+    renderStack();
+    if (fleet && app.classList.contains('open')) maybeWhatsNew();
   }
 
   async function syncSchedules() {
@@ -141,6 +145,20 @@
   .drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);background:#fff;box-shadow:-8px 0 24px rgba(0,0,0,.2);z-index:5;overflow:auto;padding:16px}
   .kv{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:10px 0}.kv div{background:#f3f5f2;border-radius:8px;padding:8px}.kv b{display:block;font-size:16px}
   .tabs{display:none}
+  .stack{position:fixed;right:16px;bottom:70px;z-index:2147483646;display:flex;flex-direction:column;gap:8px;align-items:flex-end;max-width:min(340px,calc(100vw - 32px))}
+  .scard{background:#fff;border:1px solid #e1e5df;border-left:4px solid #c0392b;border-radius:10px;padding:9px 30px 9px 12px;box-shadow:0 4px 14px rgba(0,0,0,.18);font-size:13px;position:relative;cursor:pointer;width:100%;color:#1b1f1b}
+  .scard.order{border-left-color:#d98c1f}.scard b{display:block;font-size:14px}.scard .x{position:absolute;right:8px;top:6px;border:0;background:none;font-size:15px;cursor:pointer;color:#6b756b}
+  .stackbar{border:0;background:#1b1f1b;color:#fff;border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}
+  .fab .ct{background:#c0392b;border-radius:999px;padding:1px 7px;margin-left:6px;font-size:12px}
+  .modalbg{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:6;display:flex;align-items:center;justify-content:center;padding:16px}
+  .modal{background:#fff;border-radius:14px;max-width:620px;width:100%;max-height:85vh;overflow:auto;padding:18px;box-shadow:0 12px 40px rgba(0,0,0,.3)}
+  .modal h3{margin:0 0 8px;font-size:18px;color:#1f4d2b}.modal li{margin:6px 0;font-size:14px}
+  .chipx{display:inline-block;border-radius:999px;padding:1px 7px;font-size:11px;font-weight:700;margin:2px 4px 0 0;background:#fff1d6;color:#8a5a00}
+  .chipx.r{background:#fde0de;color:#a3261b}.chipx.g{background:#eef1ed;color:#445}
+  .note{background:#fff8d6;border:1px solid #f0e0a0;border-radius:8px;padding:8px 10px;margin:6px 0;font-size:13px;display:flex;gap:8px;align-items:flex-start}
+  .note span{flex:1;white-space:pre-wrap}.note button{border:0;background:none;cursor:pointer;color:#8a5a00}
+  .sw{display:flex;gap:10px;align-items:flex-start;margin-top:12px;flex-wrap:nowrap;cursor:pointer}.sw input{flex:none}
+  .hc{display:grid;grid-template-columns:22px 1fr;gap:6px 8px;font-size:14px;margin:8px 0}
   @media (max-width:819px){
     .app.open{display:flex;flex-direction:column}.main{height:auto;flex:1}.side{display:none}.top{padding:10px 12px}.content{padding:12px;padding-bottom:84px}
     .tabs{display:flex;position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #dde2dc;z-index:4;padding-bottom:env(safe-area-inset-bottom)}
@@ -153,12 +171,14 @@
     table.resp td::before{content:attr(data-l);color:#6b756b;font-size:12px;margin-right:10px}
   }
   </style>
+  <div class="stack" id="stack"></div>
   <button class="fab" id="fab">Fleet+</button>
   <div class="app" id="app">
     <aside class="side" id="side"></aside>
     <section class="main"><div class="top" id="top"></div><div class="content" id="content"></div></section>
     <nav class="tabs" id="tabs"></nav>
     <div id="drawerHost"></div>
+    <div id="modalHost"></div>
   </div>`;
   const $ = (s) => root.querySelector(s);
   const app = $('#app');
@@ -166,6 +186,8 @@
     const open = force != null ? force : !app.classList.contains('open');
     app.classList.toggle('open', open);
     $('#fab').style.display = open ? 'none' : '';
+    $('#stack').style.display = open ? 'none' : '';
+    if (open && fleet) maybeWhatsNew();
     document.documentElement.style.overflow = open ? 'hidden' : '';
     if (open && !fleet && !loading) refresh();
   }
@@ -263,7 +285,7 @@
   // ---------- navigation ----------
   const NAV = [
     ['overview', 'Overview', '◉'], ['map', 'Map', '⌖'], ['issues', 'Issues', '⚠'], ['schedule', 'Schedule', '▦'],
-    ['orders', 'Orders', '✎'], ['care', 'Maintenance', '⚙'], ['log', 'Log', '☰'],
+    ['orders', 'Orders', '✎'], ['care', 'Maintenance', '🔧'], ['log', 'Log', '☰'], ['settings', 'Settings', '⚙'],
   ];
   const PHONE_TABS = [['overview', 'Now', '◉'], ['orders', 'Orders', '✎'], ['issues', 'Issues', '⚠'], ['map', 'Map', '⌖'], ['more', 'More', '…']];
   function errorCount() { return allMowers().filter((m) => m.errorCode).length; }
@@ -278,9 +300,9 @@
       <button class="nav" data-close="1"><span>✕</span>Back to Kress</button>
       <div class="foot">${fleet ? `${fleet.mode === 'dealer' ? 'Dealer view' : 'Fleet view'} · ${fleet.actor ? esc(fleet.actor.name || '') : ''}<br>Updated ${C.fmtTime(new Date(fleet.loadedAt))}` : ''}
         <label><input type="checkbox" id="autoOpen" ${S.autoOpen ? 'checked' : ''}> Open Fleet+ first</label></div>`;
-    $('#tabs').innerHTML = PHONE_TABS.map(([k, label, ic]) => `<button data-nav="${k}" class="${(view === k || (k === 'more' && ['more', 'schedule', 'care', 'log', 'customers'].includes(view))) ? 'on' : ''}"><b>${ic}</b>${label}${k === 'issues' && ec ? ` (${ec})` : ''}</button>`).join('');
+    $('#tabs').innerHTML = PHONE_TABS.map(([k, label, ic]) => `<button data-nav="${k}" class="${(view === k || (k === 'more' && ['more', 'schedule', 'care', 'log', 'customers', 'settings'].includes(view))) ? 'on' : ''}"><b>${ic}</b>${label}${k === 'issues' && ec ? ` (${ec})` : ''}</button>`).join('');
   }
-  const TITLES = { customers: 'Customers', overview: 'Overview', map: 'Map', issues: 'Issues & stuck spots', schedule: 'Schedule', orders: 'Orders', care: 'Maintenance', log: 'Log', more: 'More' };
+  const TITLES = { settings: 'Settings', customers: 'Customers', overview: 'Overview', map: 'Map', issues: 'Issues & stuck spots', schedule: 'Schedule', orders: 'Orders', care: 'Maintenance', log: 'Log', more: 'More' };
   function renderTop() {
     const scope = fleet && fleet.mode === 'dealer' ? (() => {
       const owners = [...new Set(fleet.mowers.map((m) => m.owner))];
@@ -311,23 +333,44 @@
       <div class="kpi click" data-nav="issues">Errors now<b style="color:${by('error') ? '#c0392b' : 'inherit'}">${by('error')}</b></div>
       <div class="kpi click" data-nav="orders">Parked by orders<b>${ms.filter((m) => parkedBy(m)).length}</b></div>
       <div class="kpi click" data-nav="care">Blades due (≤15 h)<b>${bladesDue}</b></div></div>`;
-    h += renderWeather();
+    if (feat('weather')) h += renderWeather();
     h += `<div class="row" style="margin:-4px 0 12px"><button class="btn ghost sm" id="brief">Copy crew brief</button><span class="muted">Status, errors, today’s orders, weather and blades due, ready to text the crew.</span></div>`;
     const ap = activeParks(); const upcoming = S.orders.filter((o) => C.orderStatus(o) === 'upcoming');
     if (ap.length || upcoming.length) h += `<div class="card"><b>Orders</b>${[...ap, ...upcoming].slice(0, 4).map((o) => `<div class="muted" style="margin-top:4px"><span class="pill ${C.orderStatus(o) === 'active' ? 'warn' : 'info'}">${C.orderStatus(o)}</span> ${esc(C.orderSummary(o))}</div>`).join('')}</div>`;
     const maps = mapsInScope();
-    const groups = maps.map((mp) => ({ title: mp.name, sub: (fleet.mode === 'dealer' ? ownerName(mp.uid) + ' · ' : '') + mp.locationName, mowers: ms.filter((m) => m.map === mp.key), key: mp.key }));
-    const loose = ms.filter((m) => !m.map);
+    const shown = S.problemsOnly ? ms.filter((m) => problems(m).length) : ms;
+    h += `<div class="row" style="margin-bottom:10px"><label class="row muted"><input type="checkbox" id="problemsOnly" ${S.problemsOnly ? 'checked' : ''}> Problems only</label><span class="muted">(errors, silent, low battery, blades due, parked)</span></div>`;
+    const groups = maps.map((mp) => ({ title: mp.name, sub: (fleet.mode === 'dealer' ? ownerName(mp.uid) + ' · ' : '') + mp.locationName, mowers: shown.filter((m) => m.map === mp.key), key: mp.key }));
+    const loose = shown.filter((m) => !m.map);
     if (loose.length) groups.push({ title: 'No active map', sub: '', mowers: loose });
     h += `<div class="grid2">${groups.filter((g) => g.mowers.length).map((g) => `<div class="card"><div class="row"><b style="font-size:15px">${esc(g.title)}</b><span class="muted">${esc(g.sub)}</span>${g.key ? `<button class="btn ghost sm" style="margin-left:auto" data-showmap="${esc(g.key)}">Map</button>` : ''}</div>
       ${g.mowers.sort((a, b) => (b.errorCode ? 1 : 0) - (a.errorCode ? 1 : 0) || String(a.name).localeCompare(b.name)).map(mowerRow).join('')}</div>`).join('')}</div>`;
+    if (S.problemsOnly && !groups.some((g) => g.mowers.length)) h += '<div class="card muted">No problems right now. 🎉</div>';
     if (!ms.length && fleet) h += '<div class="muted">No mowers.</div>';
     return h;
+  }
+  /** Warning chips, Club Kit style: what needs attention on this mower. */
+  function problems(m) {
+    const out = [];
+    if (m.errorCode) out.push(['r', '⚠ ' + (C.ERROR_HINT[m.errorCode] || 'error ' + m.errorCode)]);
+    const silent = !m.online && m.lastSeen ? Math.floor((Date.now() - new Date(m.lastSeen)) / DAY) : 0;
+    if (silent >= 2) out.push(['g', `📴 ${silent} d silent`]);
+    if (m.online && m.battery != null && m.battery < 20 && !m.charging) out.push(['r', `🔋 ${m.battery}%`]);
+    if (m.bladeLeftHrs != null && m.bladeLeftHrs <= 15) out.push([m.bladeLeftHrs <= 5 ? 'r' : '', `🪒 ${m.bladeLeftHrs} h blade`]);
+    if (parkedBy(m)) out.push(['', '⏸ parked']);
+    return out;
+  }
+  function chips(m) {
+    if (!feat('chips')) return '';
+    const n = ((S.notes || {})[m.uuid] || []).length;
+    const list = problems(m).filter(([, t]) => !t.startsWith('⚠')); // the error already shows as the status
+    if (n) list.push(['g', `📝 ${n}`]);
+    return list.map(([c, t]) => `<span class="chipx ${c}">${esc(t)}</span>`).join('');
   }
   function mowerRow(m) {
     const k = C.statusKind(m); const p = parkedBy(m); const rem = todayRemaining(m);
     return `<div class="mrow" data-mower="${esc(m.uuid)}"><span class="dot k-${k}"></span>
-      <div><b>${esc(m.name)}</b><div class="muted">${esc(m.model)}</div></div>
+      <div><b>${esc(m.name)}</b><div class="muted">${esc(m.model)}</div><div>${chips(m)}</div></div>
       <div><span class="${m.errorCode ? 'pill bad' : ''}">${esc(C.statusText(m))}</span>${p ? ` <span class="pill warn">parked</span>` : ''}<div class="muted">${ago(m.lastSeen)}</div></div>
       <div class="hide-p">${battBar(m)}<div class="muted">${m.battery != null ? m.battery + '%' : ''}</div></div>
       <div class="muted hide-p">${rem ? 'Today: ' + esc(rem) : 'Nothing left today'}</div></div>`;
@@ -349,6 +392,8 @@
         <div>Distance<b>${m.distanceKm != null ? m.distanceKm.toLocaleString() + ' km' : '—'}</b></div><div>Firmware<b style="font-size:12px">${esc(m.fw || '—')}</b></div></div>
       ${map ? `<div style="margin:6px 0">${svgMap(map, { width: 420, labels: false, clusters: C.clusterStuck((S.history || []).filter((e) => e.u === m.uuid), fleet), only: m.uuid })}</div>` : ''}
       <h2>Schedule</h2>${slots.length ? `<ul>${slots.map((s) => `<li>${C.DAYNAMES[s.day]} ${C.minToClock(s.startMin)}–${C.minToClock(s.startMin + s.durMin)}${s.zones.length ? ' · ' + esc(s.zones.map((z) => zname(m, z)).join(', ')) : ''}</li>`).join('')}</ul>` : '<div class="muted">No schedule.</div>'}
+      <h2>📝 Notes</h2>${((S.notes || {})[m.uuid] || []).slice().sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || new Date(b.at) - new Date(a.at)).map((n) => `<div class="note"><span>${n.pin ? '📌 ' : ''}${esc(n.text)}<br><small class="muted">${esc(new Date(n.at).toLocaleDateString())}${n.by ? ' · ' + esc(n.by) : ''}</small></span><button data-pinnote="${esc(n.id)}" title="Pin to top">📌</button><button data-delnote="${esc(n.id)}" title="Delete">✕</button></div>`).join('') || '<div class="muted">No notes. Blade guard, wheel wear, where it likes to get stuck…</div>'}
+      <div class="row" style="margin-top:6px"><input id="noteText" placeholder="Add a note" style="flex:1"><button class="btn ghost sm" data-addnote="${esc(m.uuid)}">Add</button></div>
       <h2>Error history (Fleet+)</h2>${hist.length ? `<ul>${hist.map((e) => `<li>${esc(new Date(e.t).toLocaleString())} — ${esc(C.ERROR_HINT[e.c] || 'error ' + e.c)}${e.p && map ? ' at ' + esc(C.placeName(map, e.p) || '') : ''}</li>`).join('')}</ul>` : '<div class="muted">None recorded yet.</div>'}
       <div class="row" style="margin-top:14px"><button class="btn" data-orderfor="${esc(m.name)}">Park this mower…</button>${m.map ? `<button class="btn ghost" data-showmap="${esc(m.map)}">Show on map</button>` : ''}${link ? `<a class="btn ghost" style="text-decoration:none" href="${esc(link)}">Open in Kress</a>` : ''}</div></div>`;
   }
@@ -543,8 +588,7 @@
 
   // ---------- Log / More ----------
   function renderLog() {
-    let h = settingsCard() + `<div class="card row"><label style="flex:1">Your name on orders<br><input id="author" value="${esc(S.author)}" style="width:100%"></label></div>
-      <div class="row" style="margin-bottom:10px"><button class="btn ghost sm" id="export">Copy orders as text</button><button class="btn ghost sm" id="exportjson">Copy backup (JSON)</button></div>`;
+    let h = `<div class="row" style="margin-bottom:10px"><button class="btn ghost sm" id="export">Copy orders as text</button><button class="btn ghost sm" data-tool="backup">💾 Back up / restore</button></div>`;
     const evs = S.events || [];
     if (evs.length) h += `<h2>Schedule changes</h2><div class="card">${evs.slice(0, 40).map((e) => `<div class="muted">${esc(new Date(e.at).toLocaleString())} — ${esc(e.text)}</div>`).join('')}</div>`;
     h += '<h2>All orders</h2>' + ([...S.orders].sort((a, b) => new Date(b.created) - new Date(a.created)).map(orderCard).join('') || '<div class="muted">No orders yet.</div>');
@@ -560,13 +604,114 @@
     return `<div class="muted" style="margin-bottom:10px">Every customer you service, worst first. Click one to see only their fleet.</div><div class="card" style="padding:6px 14px"><table class="resp"><thead><tr><th>Customer</th><th>Mowers</th><th>Online</th><th>Errors</th><th>Silent 7+ days</th><th>Blades due</th><th>Models</th><th>Last report</th></tr></thead><tbody>
       ${rows.map((r) => `<tr class="click" data-cust="${esc(r.id)}"><td data-l="Customer"><b>${esc(r.name)}</b></td><td data-l="Mowers">${r.n}</td><td data-l="Online">${r.on}</td><td data-l="Errors">${r.err ? `<span class="pill bad">${r.err}</span>` : '0'}</td><td data-l="Silent 7+ days">${r.quiet || '0'}</td><td data-l="Blades due">${r.due ? `<span class="pill warn">${r.due}</span>` : '0'}</td><td data-l="Models" class="muted">${esc(r.models)}</td><td data-l="Last report">${ago(r.last)}</td></tr>`).join('')}</tbody></table></div>`;
   }
+  function renderSettings() {
+    const sw = (k, label, hint) => `<label class="sw"><input type="checkbox" data-feat="${k}" ${feat(k) ? 'checked' : ''} style="margin-top:3px"><span><b>${label}</b><div class="muted">${hint}</div></span></label>`;
+    return `<div class="card"><b style="font-size:15px">🧰 Fleet+ ${VERSION}</b> <span class="muted">· ${hasChrome ? 'Chrome extension' : 'phone / bookmark edition'}</span>
+      <div class="row" style="margin-top:10px"><button class="btn ghost sm" data-tool="new">✨ What's new</button><button class="btn ghost sm" data-tool="health">🩺 Health check</button><button class="btn ghost sm" data-tool="backup">💾 Back up / restore</button><button class="btn ghost sm" data-tool="defaults">↺ All switches to default</button></div></div>
+      <div class="card"><b style="font-size:15px">Features</b>
+      ${sw('weather', '🌤 Weather & suggestions', 'Forecast on Overview with one-tap park suggestions for frost and heavy rain (Open-Meteo).')}
+      ${sw('history', '📍 Record stuck spots', 'Save each error with where it happened, for the stuck-spot finder. Off: nothing new is recorded.')}
+      ${sw('stack', '🗂 Card stack on Kress pages', 'Mowers in error and active park orders as cards above the Fleet+ button while you use Kress.')}
+      ${sw('chips', '🏷 Warning chips', 'Blade due, silent, low battery, parked and notes on every mower row.')}
+      <label class="sw"><input type="checkbox" id="autoOpen" ${S.autoOpen ? 'checked' : ''} style="margin-top:3px"><span><b>🚪 Open Fleet+ first</b><div class="muted">On Kress Fleet’s home page, open Fleet+ right away.</div></span></label>
+      ${hasChrome ? `<label class="sw"><input type="checkbox" id="alerts" ${S.alerts !== false ? 'checked' : ''} style="margin-top:3px"><span><b>🔔 Desktop alerts</b><div class="muted">When a mower gets stuck or errors (checked every 10 min while Chrome is open). Allow alerts once in the Fleet+ toolbar pop-up.</div></span></label>` : ''}</div>
+      <div class="card row"><label style="flex:1"><b>Your name on orders and notes</b><br><input id="author" value="${esc(S.author)}" style="width:100%;margin-top:6px"></label></div>`;
+  }
+
+  // ---------- kit tools: ✨ What's new · 🩺 Health check · 💾 Back up / restore ----------
+  function maybeWhatsNew() {
+    if (S.seenVersion === VERSION || modal) return;
+    S.seenVersion = VERSION; persist();
+    openWhatsNew();
+  }
+  function openWhatsNew() {
+    const vers = Object.keys(C.WHATS_NEW || {});
+    modal = { title: `✨ What's new in Fleet+ ${VERSION}`, html: vers.slice(0, 2).map((v, i) => `${i ? `<h4 style="margin:14px 0 4px">${esc(v)}</h4>` : ''}<ul>${C.WHATS_NEW[v].map((x) => `<li>${x}</li>`).join('')}</ul>`).join('') + '<div class="muted">Reopen this any time from ⚙ Settings.</div>' };
+    render();
+  }
+  async function openHealth() {
+    modal = { title: '🩺 Health check', html: '<div class="muted">Checking…</div>' }; render();
+    const rows = []; const add = (ok, text) => rows.push([ok, text]);
+    add(!!fleet, fleet ? `Signed in as ${[fleet.actor && fleet.actor.name, fleet.actor && fleet.actor.surname].filter(Boolean).join(' ')} (${fleet.mode === 'dealer' ? 'dealer login: plan only' : 'Fleet login: can send orders'})` : 'Not signed in to Kress Fleet');
+    if (fleet) {
+      add(true, `${Object.keys(fleet.maps).length} active map(s), ${fleet.mowers.length} mower(s)${fleet.mode === 'dealer' ? `, ${new Set(fleet.mowers.map((m) => m.owner)).size} customers` : ''}`);
+      fleet.warnings.forEach((w) => add(false, w));
+      const noMap = fleet.mowers.filter((m) => !m.map).length; if (noMap) add(null, `${noMap} mower(s) not on an active map (their schedule is read from the mower)`);
+      if (fleet.mode === 'fleet') add(!!xsrf(), xsrf() ? 'Ready to send orders (security token found)' : 'Security token missing: reload Kress Fleet before sending orders');
+    }
+    let latest = null; try { latest = (await (await fetch('https://raw.githubusercontent.com/slipnsliders/fleet-plus/main/downloads/version.json?t=' + Date.now())).json()).version; } catch (e) { /* offline */ }
+    add(latest ? latest === VERSION : null, latest ? (latest === VERSION ? `Up to date (${VERSION})` : `Fleet+ ${latest} is out; you have ${VERSION}. ${hasChrome ? 'Toolbar pop-up → Update now.' : 'Your userscript app updates it.'}`) : `Version ${VERSION} (couldn’t check for updates)`);
+    const st = await rawLoad();
+    if (hasChrome) add(st.lastTick ? Date.now() - new Date(st.lastTick) < 30 * 60000 : null, st.lastTick ? `Background check ran ${ago(st.lastTick)}` : 'Background check hasn’t run yet (it runs every 10 minutes while Chrome is open)');
+    const conflicts = Object.values(S.maps || {}).filter((v) => v.conflict).length;
+    add(!conflicts, `${Object.keys(S.maps || {}).length} map(s) currently edited by Fleet+${conflicts ? `, ${conflicts} with a conflict` : ''}`);
+    add(true, `${S.orders.filter((o) => ['active', 'upcoming'].includes(C.orderStatus(o))).length} active/upcoming order(s) · ${(S.history || []).length} recorded errors · notes on ${Object.keys(S.notes || {}).length} mower(s)`);
+    add(feat('weather') ? !wxErr : null, feat('weather') ? (wx ? 'Weather loaded' : wxErr || 'Weather not loaded yet') : 'Weather is switched off');
+    add(true, `Storage used: ${Math.round(JSON.stringify(st).length / 1024)} KB`);
+    const report = `Fleet+ health check — ${new Date().toLocaleString()}\n` + rows.map(([ok, t]) => `${ok === true ? '✅' : ok === false ? '❌' : '➖'} ${t}`).join('\n');
+    modal = { title: '🩺 Health check', html: `<div class="hc">${rows.map(([ok, t]) => `<span>${ok === true ? '✅' : ok === false ? '❌' : '➖'}</span><span>${esc(t)}</span>`).join('')}</div><button class="btn ghost sm" id="copyHealth">📋 Copy the report</button>`, report };
+    render();
+  }
+  function backupCode() {
+    const data = { v: 1, at: new Date().toISOString(), from: VERSION, orders: S.orders, templates: S.templates || [], history: S.history || [], notes: S.notes || {}, features: S.features || {}, author: S.author };
+    return 'FP1:' + btoa(unescape(encodeURIComponent(JSON.stringify(data))));
+  }
+  function openBackup() {
+    modal = { title: '💾 Back up / restore', html: `<p class="muted" style="margin-top:0">One code with your orders, quick orders, stuck-spot history, notes and switches. Use it to move Fleet+ between your phone and computer, or after a reinstall. Restoring <b>adds</b> to what's here; nothing is deleted.</p>
+      <div class="row"><button class="btn sm" id="copyBackup">📋 Copy backup code</button><button class="btn ghost sm" id="fileBackup">⬇ Save as a file</button></div>
+      <h4 style="margin:16px 0 6px">Restore</h4><textarea id="restoreCode" placeholder="Paste a backup code (starts with FP1:)"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn sm" id="doRestore">Restore from code</button><label class="btn ghost sm" style="cursor:pointer">📂 Restore from file<input type="file" id="restoreFile" accept=".txt,.json" style="display:none"></label></div>` };
+    render();
+  }
+  async function restoreFrom(code) {
+    try {
+      code = String(code || '').trim();
+      const data = JSON.parse(decodeURIComponent(escape(atob(code.replace(/^FP1:/, '')))));
+      if (!data || data.v !== 1) throw new Error('not a Fleet+ backup');
+      const byId = {}; [...S.orders, ...(data.orders || [])].forEach((o) => { if (!byId[o.id] || (o.cancelled && !byId[o.id].cancelled)) byId[o.id] = o; });
+      S.orders = Object.values(byId);
+      S.templates = [...new Set([...(S.templates || []), ...(data.templates || [])])].slice(0, 20);
+      S.history = C.mergeHistory(S.history, data.history);
+      S.notes = S.notes || {};
+      Object.entries(data.notes || {}).forEach(([u, list]) => { const have = new Set((S.notes[u] || []).map((n) => n.id)); S.notes[u] = [...(S.notes[u] || []), ...list.filter((n) => !have.has(n.id))]; });
+      await persist();
+      modal = null; banner = { cls: 'ok', text: `Restored: ${(data.orders || []).length} orders, ${(data.history || []).length} errors, notes on ${Object.keys(data.notes || {}).length} mower(s). Orders that send to mowers will sync next time Fleet+ refreshes.` };
+      render();
+    } catch (e) { toast('That code didn’t work: ' + e.message); }
+  }
+  function renderModal() {
+    if (!modal) return '';
+    return `<div class="modalbg" id="modalBg"><div class="modal"><div class="row"><h3 style="flex:1">${esc(modal.title)}</h3><button class="btn ghost sm" id="closeModal">Close</button></div>${modal.html}</div></div>`;
+  }
+
+  // ---------- card stack on Kress pages (like the Club Kit's Hill / tournament cards) ----------
+  function renderStack() {
+    const el = $('#stack'); if (!el) return;
+    const fab = $('#fab');
+    const errs = fleet ? allMowers().filter((m) => m.errorCode) : [];
+    fab.innerHTML = 'Fleet+' + (errs.length ? `<span class="ct">${errs.length}</span>` : '');
+    if (!fleet || !feat('stack') || app.classList.contains('open')) { el.innerHTML = ''; return; }
+    const cards = [];
+    errs.forEach((m) => { const mp = m.map && fleet.maps[m.map]; cards.push({ key: `e|${m.uuid}|${m.errorCode}|${m.lastSeen}`, cls: '', mower: m.uuid, title: `${m.name}: ${C.ERROR_HINT[m.errorCode] || 'error ' + m.errorCode}`, sub: [mp && m.gps ? C.placeName(mp, m.gps) : null, ago(m.lastSeen)].filter(Boolean).join(' · ') }); });
+    activeParks().forEach((o) => cards.push({ key: `o|${o.id}`, cls: 'order', title: '⏸ ' + C.orderSummary(o).replace(/^PARK /, 'Parked: '), sub: o.reason ? 'for ' + o.reason : '' }));
+    const visible = cards.filter((c) => !(S.hiddenCards || {})[c.key]);
+    if (!visible.length) { el.innerHTML = ''; return; }
+    el.innerHTML = S.stackFolded
+      ? `<button class="stackbar" id="unfold">▴ ${visible.length} Fleet+ card${visible.length > 1 ? 's' : ''}</button>`
+      : `<button class="stackbar" id="fold">▾ fold</button>` + visible.slice(0, 4).map((c) => `<div class="scard ${c.cls}" data-scard="${esc(c.mower || '')}"><button class="x" data-hide="${esc(c.key)}" title="Hide until something changes">✕</button><b>${esc(c.title)}</b><span class="muted">${esc(c.sub)}</span></div>`).join('');
+    el.querySelectorAll('[data-hide]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); S.hiddenCards = Object.assign({}, S.hiddenCards, { [b.dataset.hide]: Date.now() }); persist(); renderStack(); }; });
+    el.querySelectorAll('[data-scard]').forEach((c) => { c.onclick = () => { if (c.dataset.scard) drawer = c.dataset.scard; view = c.dataset.scard ? view : 'orders'; toggle(true); render(); }; });
+    const f = $('#fold'); if (f) f.onclick = () => { S.stackFolded = true; persist(); renderStack(); };
+    const u = $('#unfold'); if (u) u.onclick = () => { S.stackFolded = false; persist(); renderStack(); };
+  }
+
   function settingsCard() {
     return `<div class="card"><b>Settings</b><label class="row" style="margin-top:8px"><input type="checkbox" id="autoOpen" ${S.autoOpen ? 'checked' : ''}> Open Fleet+ first when I visit Kress Fleet</label>
       ${hasChrome ? `<label class="row" style="margin-top:8px"><input type="checkbox" id="alerts" ${S.alerts !== false ? 'checked' : ''}> Desktop alert when a mower gets stuck or errors (checks every 10 min while Chrome is open; first allow alerts in the Fleet+ toolbar pop-up)</label>` : ''}</div>`;
   }
   function renderMore() {
-    return `<div class="card" style="padding:4px 0">${[['schedule', '▦ Schedule', 'Every mower’s week, with park orders'], ['care', '⚙ Maintenance', 'Blades, charge cycles, firmware'], ['log', '☰ Log', 'Schedule changes and all orders']].map(([k, a, b]) => `<div class="mrow" style="grid-template-columns:1fr" data-nav="${k}"><div><b>${a}</b><div class="muted">${b}</div></div></div>`).join('')}</div>
-      ${fleet.mode === 'dealer' ? '<div class="card" style="padding:4px 0"><div class="mrow" style="grid-template-columns:1fr" data-nav="customers"><div><b>☷ Customers</b><div class="muted">Health of every customer fleet</div></div></div></div>' : ''}${settingsCard()}`;
+    return `<div class="card" style="padding:4px 0">${[['schedule', '▦ Schedule', 'Every mower’s week, with park orders'], ['care', '⚙ Maintenance', 'Blades, charge cycles, firmware'], ['log', '☰ Log', 'Schedule changes and all orders'], ['settings', '⚙ Settings', 'Switches, ✨ what’s new, 🩺 health check, 💾 backup']].map(([k, a, b]) => `<div class="mrow" style="grid-template-columns:1fr" data-nav="${k}"><div><b>${a}</b><div class="muted">${b}</div></div></div>`).join('')}</div>
+      ${fleet.mode === 'dealer' ? '<div class="card" style="padding:4px 0"><div class="mrow" style="grid-template-columns:1fr" data-nav="customers"><div><b>☷ Customers</b><div class="muted">Health of every customer fleet</div></div></div></div>' : ''}`;
   }
 
   // ---------- render + events ----------
@@ -574,10 +719,12 @@
     renderSide(); renderTop();
     let body = banners();
     if (!fleet && loading) body += '<div class="muted">Loading your fleet…</div>';
-    else if (fleet) body += ({ customers: renderCustomers, overview: renderOverview, map: renderMap, issues: renderIssues, schedule: renderSchedule, orders: renderOrders, care: renderCare, log: renderLog, more: renderMore }[view] || renderOverview)();
+    else if (fleet) body += ({ settings: renderSettings, customers: renderCustomers, overview: renderOverview, map: renderMap, issues: renderIssues, schedule: renderSchedule, orders: renderOrders, care: renderCare, log: renderLog, more: renderMore }[view] || renderOverview)();
     $('#content').innerHTML = body;
     $('#drawerHost').innerHTML = renderDrawer();
+    $('#modalHost').innerHTML = renderModal();
     bind();
+    renderStack();
   }
   function copy(text) { (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Copied'), () => prompt('Copy this:', text)); }
   function toast(msg) { const t = document.createElement('div'); t.textContent = msg; t.style.cssText = 'position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#1b1f1b;color:#fff;padding:8px 14px;border-radius:8px;font-size:14px;z-index:2147483647'; root.appendChild(t); setTimeout(() => t.remove(), 1600); }
@@ -631,6 +778,20 @@
     on('#kml', 'click', () => downloadKml());
     on('[data-cust]', 'click', (el) => { S.scopeOwner = el.dataset.cust; mapFocus = ''; persist(); go('overview'); });
     on('#alerts', 'change', (el) => { S.alerts = el.checked; persist(); });
+    on('[data-feat]', 'change', (el) => { S.features = Object.assign({}, S.features, { [el.dataset.feat]: el.checked }); persist(); if (el.dataset.feat === 'weather' && el.checked) loadWeather(true); render(); });
+    on('[data-tool]', 'click', (el) => ({ new: openWhatsNew, health: openHealth, backup: openBackup, defaults: () => { if (!confirm('Put every switch back to how Fleet+ ships?')) return; S.features = {}; S.autoOpen = true; S.alerts = true; S.stackFolded = false; S.hiddenCards = {}; persist(); render(); } })[el.dataset.tool]());
+    on('#closeModal', 'click', () => { modal = null; render(); });
+    on('#modalBg', 'click', (el, e) => { if (e.target === el) { modal = null; render(); } });
+    on('#copyHealth', 'click', () => copy(modal.report));
+    on('#copyBackup', 'click', () => copy(backupCode()));
+    on('#fileBackup', 'click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([backupCode()], { type: 'text/plain' })); a.download = `fleetplus-backup-${new Date().toISOString().slice(0, 10)}.txt`; root.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); });
+    on('#doRestore', 'click', () => restoreFrom($('#restoreCode').value));
+    on('#restoreFile', 'change', (el) => { const f = el.files && el.files[0]; if (f) f.text().then(restoreFrom); });
+    on('#problemsOnly', 'change', (el) => { S.problemsOnly = el.checked; persist(); render(); });
+    on('[data-addnote]', 'click', (el) => { const t = $('#noteText').value.trim(); if (!t) return; S.notes = S.notes || {}; (S.notes[el.dataset.addnote] = S.notes[el.dataset.addnote] || []).push({ id: 'n' + Date.now().toString(36), text: t, at: new Date().toISOString(), by: S.author || '' }); persist(); render(); });
+    on('#noteText', 'keydown', (el, e) => { if (e.key === 'Enter') { e.preventDefault(); const b = root.querySelector('[data-addnote]'); if (b) b.click(); } });
+    on('[data-delnote]', 'click', (el) => { if (!confirm('Delete this note?')) return; Object.keys(S.notes || {}).forEach((u) => { S.notes[u] = S.notes[u].filter((n) => n.id !== el.dataset.delnote); if (!S.notes[u].length) delete S.notes[u]; }); persist(); render(); });
+    on('[data-pinnote]', 'click', (el) => { Object.values(S.notes || {}).forEach((list) => list.forEach((n) => { if (n.id === el.dataset.pinnote) n.pin = !n.pin; })); persist(); render(); });
     const parse = () => { const txt = $('#cmd').value.trim(); if (!txt) return; draft = C.parseOrder(txt, new Date(), ctx()); draft.scopeOwner = S.scopeOwner || ''; draft.apply = canApply(); render(); };
     on('#parse', 'click', parse);
     on('#cmd', 'keydown', (el, e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); parse(); } });
@@ -686,5 +847,6 @@
     // Open on the Kress home/map page (not deep pages people navigated to on purpose).
     const home = /^\/(home|users\/\d+\/locations)\/?$/.test(location.pathname);
     if (window.__fleetPlusOpenOnLoad || (S.autoOpen && home)) toggle(true);
+    else if (feat('stack')) refresh(); // quietly, so the card stack and error count show on Kress pages
   });
 })();
