@@ -1,4 +1,4 @@
-/* Fleet+ core — v0.2.0
+/* Fleet+ core — v0.3.0
  * Pure logic + Kress API engine. No DOM. Loaded by:
  *   - the extension content script (before ui.js)
  *   - the extension background worker (importScripts)
@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.2.0';
+  const VERSION = '0.3.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -214,9 +214,18 @@
   }
 
   // ---------- mowers ----------
-  // Positec family codes; Kress RTK may differ, so the UI shows these as hints next to raw codes.
+  // Positec family codes. Error 11 = "Mower upside down" confirmed against Kress Fleet's own wording.
   const STATUS_HINT = { 0: 'idle', 1: 'home', 2: 'start sequence', 3: 'leaving home', 5: 'searching home', 7: 'mowing', 8: 'lifted', 9: 'trapped', 10: 'blade blocked', 12: 'remote control', 30: 'going home', 32: 'border cut', 34: 'paused' };
-  const ERROR_HINT = { 1: 'trapped', 2: 'lifted', 5: 'rain delay', 8: 'blade motor blocked', 9: 'wheel motor blocked', 10: 'trapped timeout', 11: 'upside down', 12: 'battery low', 14: 'charge error', 15: 'timeout finding home', 16: 'locked', 17: 'battery temp' };
+  const ERROR_HINT = { 1: 'trapped', 2: 'lifted', 3: 'boundary missing', 4: 'outside boundary', 5: 'rain delay', 8: 'blade motor blocked', 9: 'wheel motor blocked', 10: 'trapped timeout', 11: 'upside down', 12: 'battery low', 14: 'charge error', 15: 'timeout finding home', 16: 'locked', 17: 'battery temp' };
+  // Errors that mean the mower got physically stuck somewhere (used for stuck-spot patterns).
+  const STUCK_CODES = [1, 2, 4, 8, 9, 10, 11, 15];
+  const statusText = (m) => {
+    if (m.errorCode) return ERROR_HINT[m.errorCode] ? 'Mower ' + ERROR_HINT[m.errorCode] : 'Error ' + m.errorCode;
+    if (!m.online) return 'Offline';
+    if (m.charging) return 'Charging';
+    return STATUS_HINT[m.statusCode] ? STATUS_HINT[m.statusCode][0].toUpperCase() + STATUS_HINT[m.statusCode].slice(1) : 'Status ' + m.statusCode;
+  };
+  const statusKind = (m) => (m.errorCode ? 'error' : !m.online ? 'offline' : [7, 32, 3, 2].includes(m.statusCode) ? 'mowing' : [30, 5].includes(m.statusCode) ? 'returning' : 'home');
 
   /** Normalized slot: { day 0-6 (Sun=0), startMin, durMin, zones, enabled, productItem } */
   const fromMapSlot = (s) => ({ day: s.day, startMin: Math.round(s.starts_at / 60), durMin: Math.round(s.duration / 60), zones: s.zones || [], enabled: s.enabled !== false, productItem: s.product_item });
@@ -235,14 +244,23 @@
     const cfg = (st && st.cfg) || {}; const dat = (st && st.dat) || {};
     const bt = dat.bt || {}; const s = dat.st || {};
     const g = dat.modules && dat.modules['4G'] && dat.modules['4G'].gps && dat.modules['4G'].gps.coo;
+    const pos = raw.position && Array.isArray(raw.position.position) ? raw.position.position : (Array.isArray(g) && g.length >= 2 && (g[0] || g[1]) ? g : null);
+    const cons = (p.product && p.product.specifications && p.product.specifications.consumable_replacements) || [];
+    const bladeSpec = cons.find((c) => c.consumable === 'blade');
+    const bladeLifeHrs = bladeSpec && bladeSpec.value ? bladeSpec.value / 3600 : 135; // KR172 spec: 486000 s
+    const counters = raw.counters || null;
+    const bladeUsed = counters && counters.blade_work_time != null ? counters.blade_work_time / 3600 : (s.b != null ? s.b / 60 : null);
     return Object.assign({
       uuid: p.uuid, serial: p.serial_number, name: (p.preferences && p.preferences.name) || p.serial_number,
       model: p.product && p.product.code, owner: p.owner_id, location: p.location_id,
       online: !!raw.online, lastSeen: dat.tm || (raw.status && raw.status.timestamp) || null,
       battery: bt.p, charging: !!bt.c, cycles: bt.nr, statusCode: dat.ls, errorCode: dat.le,
-      bladeHrs: s.b != null ? Math.round(s.b / 60) : null, workHrs: s.wt != null ? Math.round(s.wt / 60) : null,
-      distanceKm: s.d != null ? Math.round(s.d / 1000) : null, fw: dat.fw,
-      gps: Array.isArray(g) && g.length >= 2 ? g : null,
+      bladeHrs: bladeUsed != null ? Math.round(bladeUsed) : null, bladeLifeHrs: Math.round(bladeLifeHrs),
+      bladeLeftHrs: bladeUsed != null ? Math.max(0, Math.round(bladeLifeHrs - bladeUsed)) : null,
+      bladePctLeft: bladeUsed != null ? Math.max(0, Math.round((1 - bladeUsed / bladeLifeHrs) * 100)) : null,
+      workHrs: counters && counters.mower_work_time != null ? Math.round(counters.mower_work_time / 3600) : (s.wt != null ? Math.round(s.wt / 60) : null),
+      distanceKm: s.d != null ? Math.round(s.d / 1000) : (counters && counters.distance_covered != null ? Math.round(counters.distance_covered / 1e6) : null), fw: dat.fw,
+      gps: pos, posTime: (raw.position && raw.position.timestamp) || dat.tm || null,
       schedPaused: cfg.sc ? !!cfg.sc.paused : null,
       slots: ((cfg.sc && cfg.sc.slots) || []).map(fromDeviceSlot),
       slotSource: 'device',
@@ -360,12 +378,38 @@
     return { get: (p) => req('GET', p), put: (p, b) => req('PUT', p, b) };
   }
 
-  /** Load everything this login can see. Dealer logins get plan-only data; fleet logins get map schedules. */
+  /** Run async jobs a few at a time. */
+  async function pool(items, n, fn) {
+    const out = []; let i = 0;
+    await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } }));
+    return out;
+  }
+
+  function geometryOf(d) {
+    const L = d.layers || {};
+    const rings = (cs) => (cs || []).map((c) => ({ outer: c.points || [], holes: (c.children || []).map((h) => h.points || []) }));
+    const zones = []; const boundaries = [];
+    for (const b of L.boundaries || []) {
+      boundaries.push({ id: b.id, name: b.name, rings: rings(b.contours) });
+      for (const z of b.zones || []) zones.push({ id: z.id, name: z.name || b.name, type: z.type, rings: rings(z.contours) });
+    }
+    return {
+      boundaries, zones,
+      exclusions: (L.exclusions || []).filter((e) => e.enabled !== false).map((e) => ({ id: e.id, name: e.name, rings: rings(e.contours) })),
+      stations: (L.markers || []).filter((m) => m.type === 'base_station' && Array.isArray(m.record)).map((m) => ({ id: m.id, pos: m.record })),
+    };
+  }
+
+  /**
+   * Load everything this login can see: every location, its active map (geometry + schedule) and its mowers.
+   * Dealer logins see all customers (read + plan only); fleet logins can also send orders.
+   */
   async function loadFleet(api) {
     const fleet = { mode: null, actor: null, mowers: [], owners: [], maps: {}, loadedAt: null, warnings: [] };
     try { fleet.actor = (await api.get('/actor')).data; } catch (e) { throw new Error('Not signed in to Kress Fleet.'); }
     let dealerItems = null;
     try { dealerItems = (await api.get('/dealer/product-items')).data; } catch (e) { dealerItems = null; }
+    const places = []; // [{uid, lid, name, permission}]
     if (dealerItems) {
       fleet.mode = 'dealer';
       fleet.mowers = dealerItems.map((r) => normalizeMower(r));
@@ -378,42 +422,136 @@
           if (!res.data || !res.data.length) break;
         }
       } catch (e) { /* owner names are optional */ }
+      const seen = new Set();
+      for (const m of fleet.mowers) {
+        const k = m.owner + '|' + m.location;
+        if (m.owner == null || m.location == null || seen.has(k)) continue;
+        seen.add(k); places.push({ uid: m.owner, lid: m.location, name: null });
+      }
     } else {
       fleet.mode = 'fleet';
       const uid = fleet.actor.id;
       const locs = (await api.get(`/users/${uid}/locations`)).data || [];
-      for (const L of locs) {
-        const loc = L.location || L; const lid = loc.id;
-        const base = `/users/${uid}/locations/${lid}`;
-        let maps = []; let items = [];
-        try { maps = (await api.get(base + '/maps')).data || []; } catch (e) { fleet.warnings.push(`Maps for location ${lid}: ${e.message}`); }
-        try { items = ((await api.get(base + '/items')).data || {}).product_items || []; } catch (e) { fleet.warnings.push(`Mowers for location ${lid}: ${e.message}`); }
-        const active = maps.filter((m) => m.map && m.map.active);
-        for (const am of active) {
-          try {
-            const d = (await api.get(`${base}/maps/${am.map.id}`)).data;
-            const zones = [];
-            for (const b of (d.layers && d.layers.boundaries) || []) for (const z of b.zones || []) zones.push({ id: z.id, name: z.name || b.name });
-            const key = `${uid}|${lid}|${am.map.id}`;
-            fleet.maps[key] = { key, uid, lid, id: am.map.id, name: am.map.name, locationName: loc.name || `Location ${lid}`, permission: L.permission, schedule: d.schedule || { slots: [] }, zones, mowers: am.product_items_allocated || [] };
-          } catch (e) { fleet.warnings.push(`Map ${am.map.name}: ${e.message}`); }
-        }
-        for (const p of items) {
-          let live = { product_item: p };
-          try { live = (await api.get(`${base}/product-items/${p.uuid}`)).data || live; } catch (e) { /* status optional */ }
-          const map = Object.values(fleet.maps).find((m) => m.lid === lid && m.mowers.includes(p.uuid)) || null;
-          const m = normalizeMower(live, { location: lid, owner: uid, map: map ? map.key : null });
-          if (map) {
-            m.slots = (map.schedule.slots || []).filter((s) => s.product_item === p.uuid).map(fromMapSlot);
-            m.slotSource = 'map';
-            m.zones = map.zones.map((z) => ({ id: z.id, name: z.name }));
-          }
-          fleet.mowers.push(m);
-        }
+      for (const L of locs) { const loc = L.location || L; places.push({ uid, lid: loc.id, name: loc.name || null, permission: L.permission }); }
+      await pool(places, 3, async (pl) => {
+        let items = [];
+        try { items = ((await api.get(`/users/${pl.uid}/locations/${pl.lid}/items`)).data || {}).product_items || []; } catch (e) { fleet.warnings.push(`Mowers for location ${pl.lid}: ${e.message}`); }
+        const lives = await pool(items, 4, async (p) => { try { return (await api.get(`/users/${pl.uid}/locations/${pl.lid}/product-items/${p.uuid}`)).data || { product_item: p }; } catch (e) { return { product_item: p }; } });
+        lives.forEach((live) => fleet.mowers.push(normalizeMower(live, { location: pl.lid, owner: pl.uid })));
+      });
+    }
+    // Active map for every location: geometry, zones, schedule.
+    await pool(places, 3, async (pl) => {
+      const base = `/users/${pl.uid}/locations/${pl.lid}`;
+      let maps = [];
+      try { maps = (await api.get(base + '/maps')).data || []; } catch (e) { fleet.warnings.push(`Maps for location ${pl.lid}: ${e.message}`); return; }
+      for (const am of maps.filter((m) => m.map && m.map.active)) {
+        try {
+          const d = (await api.get(`${base}/maps/${am.map.id}`)).data;
+          const key = `${pl.uid}|${pl.lid}|${am.map.id}`;
+          const geo = geometryOf(d);
+          fleet.maps[key] = Object.assign({ key, uid: pl.uid, lid: pl.lid, id: am.map.id, name: am.map.name, locationName: pl.name || `Location ${pl.lid}`, permission: pl.permission,
+            schedule: d.schedule || { slots: [] }, mowers: am.product_items_allocated || [], heightMm: d.metadata && d.metadata.height }, geo);
+        } catch (e) { fleet.warnings.push(`Map ${am.map.name}: ${e.message}`); }
       }
+    });
+    for (const m of fleet.mowers) {
+      const map = Object.values(fleet.maps).find((x) => String(x.lid) === String(m.location) && x.mowers.includes(m.uuid));
+      if (!map) continue;
+      m.map = map.key;
+      m.slots = (map.schedule.slots || []).filter((s) => s.product_item === m.uuid).map(fromMapSlot);
+      m.slotSource = 'map';
+      m.zones = map.zones.map((z) => ({ id: z.id, name: z.name }));
     }
     fleet.loadedAt = new Date().toISOString();
     return fleet;
+  }
+
+  // ---------- geometry ----------
+  const R_EARTH = 6371000;
+  function distM(a, b) {
+    const k = Math.PI / 180; const x = (b[1] - a[1]) * k * Math.cos(((a[0] + b[0]) / 2) * k); const y = (b[0] - a[0]) * k;
+    return Math.sqrt(x * x + y * y) * R_EARTH;
+  }
+  function inRing(pt, ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const yi = ring[i][0]; const xi = ring[i][1]; const yj = ring[j][0]; const xj = ring[j][1];
+      if (((yi > pt[0]) !== (yj > pt[0])) && (pt[1] < ((xj - xi) * (pt[0] - yi)) / (yj - yi) + xi)) inside = !inside;
+    }
+    return inside;
+  }
+  const inShape = (pt, rings) => rings.some((r) => inRing(pt, r.outer) && !r.holes.some((h) => inRing(pt, h)));
+  function placeName(map, pt) {
+    if (!map || !pt) return null;
+    const z = map.zones.find((x) => inShape(pt, x.rings)); if (z) return z.name;
+    const ex = map.exclusions.find((x) => inShape(pt, x.rings)); if (ex) return 'in no-go area ' + (ex.name || ex.id);
+    let best = null; let bd = Infinity;
+    for (const x of map.zones) for (const r of x.rings) for (let i = 0; i < r.outer.length; i += 4) { const d = distM(pt, r.outer[i]); if (d < bd) { bd = d; best = x; } }
+    return best ? `edge of ${best.name}` : null;
+  }
+
+  // ---------- stuck history ----------
+  /**
+   * Record current errors into state.history (one event per mower per reported error time).
+   * Returns the new events.
+   */
+  function recordSnapshot(state, fleet, now = new Date()) {
+    state.history = state.history || [];
+    const have = new Set(state.history.map((e) => e.k));
+    const added = [];
+    for (const m of fleet.mowers) {
+      if (!m.errorCode) continue;
+      const t = m.lastSeen || now.toISOString();
+      const k = `${m.uuid}|${t}|${m.errorCode}`;
+      if (have.has(k)) continue;
+      const ev = { k, t, u: m.uuid, n: m.name, m: m.map, o: m.owner, c: m.errorCode, p: m.gps ? [Number(m.gps[0]), Number(m.gps[1])] : null, rec: now.toISOString() };
+      state.history.push(ev); added.push(ev); have.add(k);
+    }
+    if (state.history.length > 5000) state.history = state.history.slice(-5000);
+    return added;
+  }
+
+  function mergeHistory(a, b) {
+    const seen = new Set(); const out = [];
+    for (const e of [...(a || []), ...(b || [])]) { if (!e || seen.has(e.k)) continue; seen.add(e.k); out.push(e); }
+    out.sort((x, y) => new Date(x.t) - new Date(y.t));
+    return out.slice(-5000);
+  }
+
+  const HOUR_BANDS = [[0, 6, 'overnight'], [6, 10, 'early morning'], [10, 14, 'midday'], [14, 18, 'afternoon'], [18, 24, 'evening']];
+  /** Group stuck events that happen within radiusM of each other on the same map. */
+  function clusterStuck(history, fleet, { radiusM = 6, stuckOnly = true, since = null } = {}) {
+    const evs = (history || []).filter((e) => e.p && (!stuckOnly || STUCK_CODES.includes(e.c)) && (!since || new Date(e.t) >= since));
+    const clusters = [];
+    for (const e of evs) {
+      let c = clusters.find((x) => x.map === e.m && distM(x.center, e.p) <= radiusM);
+      if (!c) { c = { map: e.m, center: e.p.slice(), events: [] }; clusters.push(c); }
+      c.events.push(e);
+      const n = c.events.length;
+      c.center = [c.center[0] + (e.p[0] - c.center[0]) / n, c.center[1] + (e.p[1] - c.center[1]) / n];
+    }
+    return clusters.map((c) => {
+      const map = fleet && fleet.maps[c.map];
+      const mowers = {}; const codes = {}; const bands = {};
+      c.events.forEach((e) => {
+        mowers[e.n] = (mowers[e.n] || 0) + 1; codes[e.c] = (codes[e.c] || 0) + 1;
+        const h = new Date(e.t).getHours(); const b = HOUR_BANDS.find((x) => h >= x[0] && h < x[1]); bands[b[2]] = (bands[b[2]] || 0) + 1;
+      });
+      const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]);
+      const n = c.events.length;
+      const where = placeName(map, c.center) || 'unmapped spot';
+      const [band, bandN] = top(bands)[0];
+      const [code] = top(codes)[0];
+      const who = top(mowers);
+      const codesTop = top(codes);
+      const what = codesTop.length === 1 ? (ERROR_HINT[code] || 'error ' + code) : `stuck (${codesTop.map(([c, k]) => `${ERROR_HINT[c] || 'error ' + c} ×${k}`).join(', ')})`;
+      let pattern = `${n}× ${what} at ${where}${map ? ' (' + map.name + ')' : ''}`;
+      if (who.length === 1) pattern = `${who[0][0]}: ` + pattern; else pattern += `, ${who.length} different mowers`;
+      if (n >= 3 && bandN / n >= 0.6) pattern += `; mostly ${band}`;
+      const times = c.events.map((e) => new Date(e.t)).sort((a, b) => a - b);
+      return { map: c.map, mapName: map ? map.name : null, center: c.center, count: n, where, mowers: who, codes: top(codes), bands: top(bands), first: times[0], last: times[times.length - 1], pattern, events: c.events };
+    }).sort((a, b) => b.count - a.count || b.last - a.last);
   }
 
   // ---------- apply / restore engine ----------
@@ -501,7 +639,8 @@
   const core = {
     VERSION, LOOKAHEAD_DAYS, parseOrder, planOrder, matchMowers, carveSchedule, occurrences, normalizeMower, fromMapSlot, fromDeviceSlot,
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
-    makeApi, loadFleet, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT,
+    makeApi, loadFleet, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, STUCK_CODES, statusText, statusKind,
+    recordSnapshot, mergeHistory, clusterStuck, placeName, distM, inShape, pool,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   else G.FleetPlusCore = core;

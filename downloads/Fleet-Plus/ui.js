@@ -1,4 +1,6 @@
-/* Fleet+ panel — v0.2.0. Needs core.js loaded first (FleetPlusCore). */
+/* Fleet+ app — v0.3.0. Needs core.js loaded first (FleetPlusCore).
+ * Desktop: full-screen command center with a left menu. Phone: same data, bottom tabs.
+ */
 (function () {
   'use strict';
   const C = globalThis.FleetPlusCore;
@@ -11,22 +13,25 @@
   const VERSION = C.VERSION;
   const DAY = 86400000;
 
-  // ---------- storage (extension: chrome.storage.local, bookmarklet: localStorage) ----------
+  // ---------- storage ----------
   const KEY = 'fleetplus.v2';
   const hasChrome = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
-  const storage = {
-    async load() {
-      try {
-        if (hasChrome) { const r = await chrome.storage.local.get(KEY); return r[KEY] || {}; }
-        return JSON.parse(localStorage.getItem(KEY)) || {};
-      } catch (e) { return {}; }
-    },
-    async save(v) {
-      try { if (hasChrome) await chrome.storage.local.set({ [KEY]: v }); else localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* storage blocked */ }
-    },
-  };
-  let S = { orders: [], maps: {}, scopeOwner: '', author: '', events: [] };
-  const persist = () => storage.save(S);
+  const rawLoad = async () => { try { if (hasChrome) return (await chrome.storage.local.get(KEY))[KEY] || {}; return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
+  const rawSave = async (v) => { try { if (hasChrome) await chrome.storage.local.set({ [KEY]: v }); else localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* blocked */ } };
+  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true };
+  let S = Object.assign({}, DEFAULTS);
+  let mapsDirty = false;
+  /** Save without clobbering what the background worker wrote meanwhile. */
+  async function persist() {
+    const fresh = Object.assign({}, DEFAULTS, await rawLoad());
+    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen });
+    out.history = C.mergeHistory(fresh.history, S.history);
+    const evs = {}; [...(fresh.events || []), ...(S.events || [])].forEach((e) => { evs[e.at + e.text] = e; });
+    out.events = Object.values(evs).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 200);
+    if (mapsDirty) { out.maps = S.maps; mapsDirty = false; }
+    S = Object.assign(S, { history: out.history, events: out.events, maps: out.maps });
+    await rawSave(out);
+  }
   const logEvent = (text) => { S.events = [{ at: new Date().toISOString(), text }, ...(S.events || [])].slice(0, 200); };
 
   function xsrf() {
@@ -37,136 +42,379 @@
   }
   const api = C.makeApi({ getToken: async () => xsrf() });
 
-  let fleet = null; let loading = false; let loadError = null;
-  let busy = false; let banner = null; let confirmState = null; let tab = 'orders'; let draft = null; let filter = '';
+  // ---------- state ----------
+  let fleet = null; let loading = false; let loadError = null; let busy = false; let banner = null; let confirmState = null;
+  let view = 'overview'; let draft = null; let filter = ''; let drawer = null; let mapFocus = ''; let clusterFocus = null;
+  let schedDay = 0; let issuesAll = false;
+  const isPhone = () => window.innerWidth < 820;
 
   async function withLock(fn) {
-    const LK = 'fleetplus.lock';
-    const now = Date.now();
+    const LK = 'fleetplus.lock'; const now = Date.now();
     try {
       const cur = hasChrome ? (await chrome.storage.local.get(LK))[LK] : Number(localStorage.getItem(LK));
       if (cur && now - cur < 60000) throw new Error('Fleet+ is already updating schedules (another tab or the background). Try again in a minute.');
       if (hasChrome) await chrome.storage.local.set({ [LK]: now }); else localStorage.setItem(LK, String(now));
       return await fn();
-    } finally {
-      try { if (hasChrome) await chrome.storage.local.remove(LK); else localStorage.removeItem(LK); } catch (e) { /* ignore */ }
-    }
+    } finally { try { if (hasChrome) await chrome.storage.local.remove(LK); else localStorage.removeItem(LK); } catch (e) { /* ignore */ } }
   }
 
   async function refresh({ sync = true } = {}) {
     loading = true; loadError = null; render();
     try {
-      S = Object.assign({ orders: [], maps: {}, scopeOwner: '', author: '', events: [] }, await storage.load());
+      S = Object.assign({}, DEFAULTS, await rawLoad());
       fleet = await C.loadFleet(api);
       if (!S.author && fleet.actor) S.author = [fleet.actor.name, fleet.actor.surname].filter(Boolean).join(' ');
+      C.recordSnapshot(S, fleet);
       if (sync && fleet.mode === 'fleet') await syncSchedules();
+      await persist();
     } catch (e) { loadError = e.message || String(e); }
     loading = false; render();
   }
 
-  /** Apply due orders and restore finished ones (already-confirmed orders only). */
   async function syncSchedules() {
     const pending = (S.orders || []).some((o) => o.apply && !o.cancelled) || Object.keys(S.maps || {}).length;
     if (!pending) return;
     try {
-      const res = await withLock(() => C.reconcile({ api, fleet, state: S }));
+      const res = await withLock(() => C.reconcile({ api, fleet, state: S })); mapsDirty = true;
       const changed = res.filter((r) => r.kind === 'apply' || r.kind === 'restore');
       changed.forEach((r) => logEvent(`${r.kind === 'apply' ? 'Applied park window to' : 'Restored schedule on'} ${r.mapName}`));
       const conflicts = res.filter((r) => r.kind === 'conflict' || r.kind === 'error');
       if (changed.length) { banner = { cls: 'ok', text: changed.map((r) => `${r.kind === 'apply' ? 'Sent park window to' : 'Restored normal schedule on'} ${r.mapName}`).join(' · ') }; fleet = await C.loadFleet(api); }
       if (conflicts.length) banner = { cls: 'bad', text: conflicts.map((r) => `${r.mapName}: ${r.note}`).join(' · ') };
-      await persist();
     } catch (e) { banner = { cls: 'bad', text: e.message }; }
   }
 
-  // ---------- DOM ----------
+  // ---------- DOM shell ----------
   const host = document.createElement('div'); host.id = 'fleetplus-host';
   document.documentElement.appendChild(host);
   const root = host.attachShadow({ mode: 'open' });
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   root.innerHTML = `<style>
-    :host{all:initial}*{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-    .fab{position:fixed;right:16px;bottom:16px;z-index:2147483646;background:#1f4d2b;color:#fff;border:0;border-radius:28px;padding:12px 18px;font-size:15px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer}
-    .panel{position:fixed;top:0;right:0;bottom:0;width:min(520px,100vw);z-index:2147483647;background:#f6f7f5;color:#1b1f1b;box-shadow:-6px 0 24px rgba(0,0,0,.25);display:flex;flex-direction:column;transform:translateX(105%);transition:transform .2s}
-    .panel.open{transform:none}
-    header{background:#1f4d2b;color:#fff;padding:12px 14px;display:flex;align-items:center;gap:10px}
-    header h1{font-size:17px;margin:0;flex:1}header button{background:transparent;border:1px solid rgba(255,255,255,.5);color:#fff;border-radius:8px;padding:6px 10px;font-size:14px;cursor:pointer}
-    nav{display:flex;background:#fff;border-bottom:1px solid #dde2dc}nav button{flex:1;border:0;background:none;padding:12px 4px;font-size:15px;color:#566;cursor:pointer;border-bottom:3px solid transparent}
-    nav button.on{color:#1f4d2b;font-weight:700;border-bottom-color:#1f4d2b}
-    main{flex:1;overflow:auto;padding:12px}
-    .card{background:#fff;border:1px solid #e1e5df;border-radius:12px;padding:12px;margin-bottom:10px}
-    .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.muted{color:#6b756b;font-size:13px}
-    .pill{display:inline-block;border-radius:999px;padding:2px 8px;font-size:12px;font-weight:600;background:#eef1ed;color:#445}
-    .ok{background:#dcf2e1;color:#1d6b33}.warn{background:#fff1d6;color:#8a5a00}.bad{background:#fde0de;color:#a3261b}.info{background:#e1ecfb;color:#1d4f91}
-    textarea,input,select{width:100%;font-size:16px;padding:10px;border:1px solid #cfd6cd;border-radius:10px;background:#fff;color:inherit}
-    textarea{min-height:70px;resize:vertical}input[type=checkbox]{width:auto;transform:scale(1.3);margin-right:8px}
-    .btn{border:0;border-radius:10px;padding:10px 14px;font-size:15px;font-weight:600;cursor:pointer;background:#1f4d2b;color:#fff}
-    .btn.ghost{background:#eef1ed;color:#1f4d2b}.btn.danger{background:#fde0de;color:#a3261b}.btn:disabled{opacity:.45;cursor:not-allowed}
-    .chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.chip{border:1px solid #cfd6cd;background:#fff;border-radius:999px;padding:6px 10px;font-size:13px;cursor:pointer}
-    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px;margin-top:6px}
-    .kv{background:#f3f5f2;border-radius:8px;padding:6px 8px;font-size:12px}.kv b{display:block;font-size:15px}
-    h2{font-size:15px;margin:14px 0 8px}ul{margin:6px 0 0 18px;padding:0}li{margin:2px 0;font-size:13px}
-    .bar{height:6px;border-radius:3px;background:#e4e8e3;overflow:hidden}.bar i{display:block;height:100%;background:#2f8a46}
-    .banner{border-radius:10px;padding:10px;font-size:13px;margin-bottom:10px;border:1px solid transparent}
-    .diff{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:#f3f5f2;border-radius:8px;padding:8px;white-space:pre-wrap}
-    label.check{display:flex;align-items:center;font-size:14px;margin-top:8px}
+  :host{all:initial}*{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  .fab{position:fixed;right:16px;bottom:16px;z-index:2147483646;background:#1f4d2b;color:#fff;border:0;border-radius:28px;padding:12px 18px;font-size:15px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer}
+  .app{position:fixed;inset:0;z-index:2147483647;background:#f3f5f2;color:#1b1f1b;display:none;font-size:14px}
+  .app.open{display:grid;grid-template-columns:220px 1fr;grid-template-rows:100%;height:100vh}
+  .side{background:#173d22;color:#dfe9e0;display:flex;flex-direction:column;padding:14px 10px;gap:2px;overflow:auto;height:100vh}
+  .brand{font-size:19px;font-weight:800;color:#fff;padding:4px 10px 14px}.brand small{font-weight:400;font-size:11px;opacity:.7;margin-left:6px}
+  .nav{all:unset;cursor:pointer;display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;font-size:14px}
+  .nav:hover{background:rgba(255,255,255,.08)}.nav.on{background:#2f6b3e;color:#fff;font-weight:700}
+  .nav .ct{margin-left:auto;background:#c0392b;color:#fff;border-radius:999px;font-size:11px;padding:1px 7px;font-weight:700}
+  .side .sep{font-size:11px;text-transform:uppercase;letter-spacing:.06em;opacity:.55;padding:14px 10px 4px}
+  .side .foot{margin-top:auto;font-size:12px;opacity:.75;padding:10px}
+  .side .foot label{display:flex;gap:6px;align-items:center;margin-top:6px;cursor:pointer}
+  .main{overflow:auto;display:flex;flex-direction:column;min-width:0;height:100vh}
+  .top{display:flex;align-items:center;gap:10px;padding:12px 20px;background:#fff;border-bottom:1px solid #e1e5df;position:sticky;top:0;z-index:2}
+  .top h1{font-size:18px;margin:0;flex:1}.content{padding:18px 20px;flex:1}
+  .btn{border:0;border-radius:9px;padding:9px 14px;font-size:14px;font-weight:600;cursor:pointer;background:#1f4d2b;color:#fff}
+  .btn.ghost{background:#eef1ed;color:#1f4d2b}.btn.danger{background:#fde0de;color:#a3261b}.btn.sm{padding:6px 10px;font-size:13px}.btn:disabled{opacity:.45;cursor:not-allowed}
+  .card{background:#fff;border:1px solid #e1e5df;border-radius:12px;padding:14px;margin-bottom:12px}
+  .muted{color:#6b756b;font-size:13px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .pill{display:inline-block;border-radius:999px;padding:2px 8px;font-size:12px;font-weight:600;background:#eef1ed;color:#445}
+  .ok{background:#dcf2e1;color:#1d6b33}.warn{background:#fff1d6;color:#8a5a00}.bad{background:#fde0de;color:#a3261b}.info{background:#e1ecfb;color:#1d4f91}
+  .k-mowing{background:#2f8a46}.k-home{background:#3b7dd8}.k-returning{background:#7a5cc7}.k-error{background:#c0392b}.k-offline{background:#9aa39a}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;flex:none}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+  .kpi{background:#fff;border:1px solid #e1e5df;border-radius:12px;padding:12px 14px;cursor:default}.kpi b{display:block;font-size:26px;line-height:1.2}.kpi.click{cursor:pointer}
+  .grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:12px}
+  table{width:100%;border-collapse:collapse;font-size:13px}th{text-align:left;color:#6b756b;font-weight:600;padding:6px 8px;border-bottom:1px solid #e1e5df;white-space:nowrap}
+  td{padding:8px;border-bottom:1px solid #f0f2ef;vertical-align:middle}tr.click{cursor:pointer}tr.click:hover td{background:#f7faf6}
+  .bar{height:6px;border-radius:3px;background:#e4e8e3;overflow:hidden;min-width:60px}.bar i{display:block;height:100%;background:#2f8a46}.bar i.low{background:#d98c1f}.bar i.crit{background:#c0392b}
+  input,select,textarea{font-size:15px;padding:9px 10px;border:1px solid #cfd6cd;border-radius:9px;background:#fff;color:inherit}
+  textarea{width:100%;min-height:64px;resize:vertical}input[type=checkbox]{transform:scale(1.2)}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.chip{border:1px solid #cfd6cd;background:#fff;border-radius:999px;padding:6px 10px;font-size:13px;cursor:pointer}.chip.on{background:#1f4d2b;color:#fff;border-color:#1f4d2b}
+  .banner{border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px}
+  .diff{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:#f3f5f2;border-radius:8px;padding:8px;white-space:pre-wrap}
+  h2{font-size:15px;margin:18px 0 10px}ul{margin:6px 0 0 18px;padding:0}li{margin:3px 0}
+  .mrow{display:grid;grid-template-columns:14px minmax(100px,1fr) minmax(170px,1.6fr) 80px minmax(120px,1.3fr);gap:10px;align-items:center;padding:8px 4px;border-top:1px solid #f0f2ef;cursor:pointer}
+  .mrow:hover{background:#f7faf6}
+  .svgwrap{background:#e9efe6;border-radius:10px;overflow:hidden}.svgwrap svg{display:block;width:100%;height:auto;max-height:72vh}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#556;margin:8px 0}.legend span{display:flex;align-items:center;gap:5px}
+  .sched{display:grid;grid-template-columns:160px repeat(7,1fr);gap:0;font-size:12px}
+  .sched .h{font-weight:700;padding:6px 4px;border-bottom:1px solid #e1e5df;position:sticky;top:57px;background:#f3f5f2;z-index:1}
+  .sched .n{padding:6px 4px;border-bottom:1px solid #eceeea;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sched .c{position:relative;border-bottom:1px solid #eceeea;border-left:1px solid #eceeea;height:30px;background:repeating-linear-gradient(90deg,transparent 0 calc(25% - 1px),#f0f2ef calc(25% - 1px) 25%)}
+  .sched .s{position:absolute;top:6px;bottom:6px;background:#7cc48f;border-radius:3px}.sched .p{position:absolute;top:2px;bottom:2px;background:repeating-linear-gradient(45deg,rgba(192,57,43,.55) 0 4px,rgba(192,57,43,.25) 4px 8px);border-radius:3px}
+  .sched .now{position:absolute;top:0;bottom:0;width:2px;background:#c0392b}.sched .mh{grid-column:1/-1;font-weight:700;padding:10px 4px 4px;color:#1f4d2b}
+  .drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);background:#fff;box-shadow:-8px 0 24px rgba(0,0,0,.2);z-index:5;overflow:auto;padding:16px}
+  .kv{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:10px 0}.kv div{background:#f3f5f2;border-radius:8px;padding:8px}.kv b{display:block;font-size:16px}
+  .tabs{display:none}
+  @media (max-width:819px){
+    .app.open{display:flex;flex-direction:column}.main{height:auto;flex:1}.side{display:none}.top{padding:10px 12px}.content{padding:12px;padding-bottom:84px}
+    .tabs{display:flex;position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #dde2dc;z-index:4;padding-bottom:env(safe-area-inset-bottom)}
+    .tabs button{all:unset;flex:1;text-align:center;padding:9px 0 10px;font-size:12px;color:#566;cursor:pointer}.tabs button b{display:block;font-size:19px;line-height:1.1}
+    .tabs button.on{color:#1f4d2b;font-weight:700}
+    .grid2,.tiles{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,1fr)}.kpi b{font-size:22px}
+    .mrow{grid-template-columns:12px 1fr auto;row-gap:2px}.mrow .hide-p{display:none}
+    input,select,textarea{font-size:16px}.btn{padding:11px 14px;font-size:15px}
+    table.resp thead{display:none}table.resp tr{display:block;border-bottom:1px solid #e1e5df;padding:6px 0}table.resp td{display:flex;justify-content:space-between;border:0;padding:3px 4px}
+    table.resp td::before{content:attr(data-l);color:#6b756b;font-size:12px;margin-right:10px}
+  }
   </style>
   <button class="fab" id="fab">Fleet+</button>
-  <div class="panel" id="panel">
-    <header><h1>Fleet+ <span style="font-weight:400;font-size:12px;opacity:.8">v${VERSION}</span></h1><button id="refresh">Refresh</button><button id="close">✕</button></header>
-    <nav><button data-tab="orders" class="on">Orders</button><button data-tab="board">Board</button><button data-tab="log">Log</button></nav>
-    <main id="main"></main>
+  <div class="app" id="app">
+    <aside class="side" id="side"></aside>
+    <section class="main"><div class="top" id="top"></div><div class="content" id="content"></div></section>
+    <nav class="tabs" id="tabs"></nav>
+    <div id="drawerHost"></div>
   </div>`;
   const $ = (s) => root.querySelector(s);
-  const panel = $('#panel');
+  const app = $('#app');
   function toggle(force) {
-    const open = force != null ? force : !panel.classList.contains('open');
-    panel.classList.toggle('open', open);
+    const open = force != null ? force : !app.classList.contains('open');
+    app.classList.toggle('open', open);
+    $('#fab').style.display = open ? 'none' : '';
+    document.documentElement.style.overflow = open ? 'hidden' : '';
     if (open && !fleet && !loading) refresh();
   }
-  $('#fab').onclick = () => toggle();
-  $('#close').onclick = () => toggle(false);
-  $('#refresh').onclick = () => refresh();
-  root.querySelectorAll('nav button').forEach((b) => { b.onclick = () => { tab = b.dataset.tab; root.querySelectorAll('nav button').forEach((x) => x.classList.toggle('on', x === b)); render(); }; });
+  $('#fab').onclick = () => toggle(true);
+  window.addEventListener('resize', () => { if (app.classList.contains('open')) render(); });
 
+  // ---------- helpers ----------
   const canApply = () => fleet && fleet.mode === 'fleet';
-  const mowers = () => (fleet ? fleet.mowers.filter((m) => !S.scopeOwner || String(m.owner) === String(S.scopeOwner)) : []);
+  const allMowers = () => (fleet ? fleet.mowers.filter((m) => !S.scopeOwner || String(m.owner) === String(S.scopeOwner)) : []);
+  const mapsInScope = () => (fleet ? Object.values(fleet.maps).filter((m) => !S.scopeOwner || String(m.uid) === String(S.scopeOwner)) : []);
   const ownerName = (id) => { const o = fleet && fleet.owners.find((x) => String(x.id) === String(id)); return o ? o.name : `Customer ${id}`; };
-  function ctx() {
-    const ms = mowers(); const zmap = {};
-    ms.forEach((m) => (m.zones || []).forEach((z) => { if (z.name) (zmap[z.name] = zmap[z.name] || new Set()).add(z.id); }));
-    return { names: [...new Set(ms.map((m) => m.name))], models: [...new Set(ms.map((m) => m.model))], owners: fleet ? fleet.owners : [], zones: Object.entries(zmap).map(([name, ids]) => ({ name, ids: [...ids] })) };
-  }
+  const mowerByUuid = (u) => fleet && fleet.mowers.find((m) => m.uuid === u);
+  const ago = (t) => { if (!t) return '—'; const s = (Date.now() - new Date(t)) / 1000; if (s < 90) return 'just now'; if (s < 3600) return Math.round(s / 60) + ' min ago'; if (s < 86400) return Math.round(s / 3600) + ' h ago'; return Math.round(s / 86400) + ' d ago'; };
   const toLocalInput = (d) => { const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+  const bladeBar = (m) => m.bladePctLeft == null ? '—' : `<div class="bar"><i class="${m.bladePctLeft < 10 ? 'crit' : m.bladePctLeft < 25 ? 'low' : ''}" style="width:${m.bladePctLeft}%"></i></div>`;
+  const battBar = (m) => m.battery == null ? '' : `<div class="bar" title="${m.battery}%"><i class="${m.battery < 20 ? 'crit' : m.battery < 40 ? 'low' : ''}" style="width:${m.battery}%"></i></div>`;
+  const activeParks = () => S.orders.filter((o) => o.action === 'park' && C.orderStatus(o) === 'active');
+  const parkedBy = (m) => activeParks().find((o) => C.matchMowers(o, [m]).length);
+  function todayRemaining(m) {
+    const now = new Date(); const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const occ = [];
+    m.slots.filter((s) => s.enabled).forEach((s) => C.occurrences(s, now, end).forEach((o) => occ.push(o)));
+    occ.sort((a, b) => a.a - b.a);
+    return occ.map((o) => `${C.fmtTime(o.a < now ? now : o.a)}–${C.fmtTime(o.b)}`).join(', ');
+  }
+  function zname(m, id) { const z = (m.zones || []).find((x) => x.id === id); return z && z.name ? z.name : 'zone ' + id; }
+  const kressLink = (m) => (fleet.mode === 'fleet' ? `/users/${m.owner}/locations/${m.location}/product-items/${m.uuid}/overview` : null);
 
-  function header() {
+  // ---------- navigation ----------
+  const NAV = [
+    ['overview', 'Overview', '◉'], ['map', 'Map', '⌖'], ['issues', 'Issues', '⚠'], ['schedule', 'Schedule', '▦'],
+    ['orders', 'Orders', '✎'], ['care', 'Maintenance', '⚙'], ['log', 'Log', '☰'],
+  ];
+  const PHONE_TABS = [['overview', 'Now', '◉'], ['orders', 'Orders', '✎'], ['issues', 'Issues', '⚠'], ['map', 'Map', '⌖'], ['more', 'More', '…']];
+  function errorCount() { return allMowers().filter((m) => m.errorCode).length; }
+  function renderSide() {
+    const ec = errorCount();
+    const kressBase = fleet && fleet.actor ? `/users/${fleet.actor.id}` : '';
+    $('#side').innerHTML = `<div class="brand">Fleet+<small>v${VERSION}</small></div>
+      ${NAV.map(([k, label, ic]) => `<button class="nav ${view === k ? 'on' : ''}" data-nav="${k}"><span>${ic}</span>${label}${k === 'issues' && ec ? `<span class="ct">${ec}</span>` : ''}</button>`).join('')}
+      <div class="sep">Kress pages</div>
+      ${fleet && fleet.mode === 'fleet' ? `<button class="nav" data-kress="${kressBase}/maps"><span>↗</span>Edit maps</button><button class="nav" data-kress="${kressBase}/devices"><span>↗</span>Devices & firmware</button>` : '<button class="nav" data-kress="/home"><span>↗</span>Dealer home</button><button class="nav" data-kress="/users"><span>↗</span>Customers</button>'}
+      <button class="nav" data-close="1"><span>✕</span>Back to Kress</button>
+      <div class="foot">${fleet ? `${fleet.mode === 'dealer' ? 'Dealer view' : 'Fleet view'} · ${fleet.actor ? esc(fleet.actor.name || '') : ''}<br>Updated ${C.fmtTime(new Date(fleet.loadedAt))}` : ''}
+        <label><input type="checkbox" id="autoOpen" ${S.autoOpen ? 'checked' : ''}> Open Fleet+ first</label></div>`;
+    $('#tabs').innerHTML = PHONE_TABS.map(([k, label, ic]) => `<button data-nav="${k}" class="${(view === k || (k === 'more' && ['more', 'schedule', 'care', 'log'].includes(view))) ? 'on' : ''}"><b>${ic}</b>${label}${k === 'issues' && ec ? ` (${ec})` : ''}</button>`).join('');
+  }
+  const TITLES = { overview: 'Overview', map: 'Map', issues: 'Issues & stuck spots', schedule: 'Schedule', orders: 'Orders', care: 'Maintenance', log: 'Log', more: 'More' };
+  function renderTop() {
+    const scope = fleet && fleet.mode === 'dealer' ? (() => {
+      const owners = [...new Set(fleet.mowers.map((m) => m.owner))];
+      return `<select id="scope" style="max-width:220px"><option value="">All customers (${fleet.mowers.length})</option>${owners.map((id) => `<option value="${esc(id)}" ${String(id) === String(S.scopeOwner) ? 'selected' : ''}>${esc(ownerName(id))}</option>`).join('')}</select>`;
+    })() : '';
+    $('#top').innerHTML = `<h1>${TITLES[view] || ''}</h1>${scope}<button class="btn ghost sm" id="refresh">${loading ? 'Loading…' : 'Refresh'}</button>${isPhone() ? '<button class="btn ghost sm" id="closeApp">Kress</button>' : ''}`;
+  }
+
+  function banners() {
     let h = '';
     if (banner) h += `<div class="banner ${banner.cls}">${esc(banner.text)} <a href="#" id="dismiss" style="float:right">✕</a></div>`;
-    if (loading) return h + '<div class="muted">Loading fleet…</div>';
-    if (loadError) return h + `<div class="banner bad">${esc(loadError)}</div>`;
-    if (!fleet) return h;
-    if (fleet.mode === 'dealer') {
-      const owners = [...new Set(fleet.mowers.map((m) => m.owner))];
-      h += `<div class="card"><label class="muted">Customer / course</label><select id="scope"><option value="">All customers (${fleet.mowers.length} mowers)</option>${owners.map((id) => `<option value="${esc(id)}" ${String(id) === String(S.scopeOwner) ? 'selected' : ''}>${esc(ownerName(id))} (${fleet.mowers.filter((m) => m.owner === id).length})</option>`).join('')}</select></div>`;
-    }
-    const ms = mowers();
-    h += `<div class="muted" style="margin-bottom:8px">${ms.length} mowers · ${ms.filter((m) => m.online).length} online · ${fleet.mode === 'dealer' ? 'dealer view (plan only)' : 'fleet view'} · ${C.fmtTime(new Date(fleet.loadedAt))}</div>`;
-    const conflicts = Object.entries(S.maps || {}).filter(([, v]) => v.conflict);
-    conflicts.forEach(([k, v]) => {
-      h += `<div class="banner bad"><b>${esc(v.mapName)}</b>: ${esc(v.conflict)}<div class="row" style="margin-top:8px"><button class="btn danger" data-force="${esc(k)}">Overwrite with Fleet+ version</button><button class="btn ghost" data-forget="${esc(k)}">Keep the Kress version</button></div></div>`;
+    if (loadError) h += `<div class="banner bad">${esc(loadError)}</div>`;
+    Object.entries(S.maps || {}).filter(([, v]) => v.conflict).forEach(([k, v]) => {
+      h += `<div class="banner bad"><b>${esc(v.mapName)}</b>: ${esc(v.conflict)}<div class="row" style="margin-top:8px"><button class="btn danger sm" data-force="${esc(k)}">Overwrite with Fleet+ version</button><button class="btn ghost sm" data-forget="${esc(k)}">Keep the Kress version</button></div></div>`;
     });
     return h;
   }
 
+  // ---------- Overview ----------
+  function renderOverview() {
+    const ms = allMowers();
+    const by = (k) => ms.filter((m) => C.statusKind(m) === k).length;
+    const bladesDue = ms.filter((m) => m.bladeLeftHrs != null && m.bladeLeftHrs <= 15).length;
+    let h = `<div class="kpis">
+      <div class="kpi">Mowers online<b>${ms.filter((m) => m.online).length}<span class="muted" style="font-size:15px"> / ${ms.length}</span></b></div>
+      <div class="kpi">Mowing now<b>${by('mowing')}</b></div>
+      <div class="kpi click" data-nav="issues">Errors now<b style="color:${by('error') ? '#c0392b' : 'inherit'}">${by('error')}</b></div>
+      <div class="kpi click" data-nav="orders">Parked by orders<b>${ms.filter((m) => parkedBy(m)).length}</b></div>
+      <div class="kpi click" data-nav="care">Blades due (≤15 h)<b>${bladesDue}</b></div></div>`;
+    const ap = activeParks(); const upcoming = S.orders.filter((o) => C.orderStatus(o) === 'upcoming');
+    if (ap.length || upcoming.length) h += `<div class="card"><b>Orders</b>${[...ap, ...upcoming].slice(0, 4).map((o) => `<div class="muted" style="margin-top:4px"><span class="pill ${C.orderStatus(o) === 'active' ? 'warn' : 'info'}">${C.orderStatus(o)}</span> ${esc(C.orderSummary(o))}</div>`).join('')}</div>`;
+    const maps = mapsInScope();
+    const groups = maps.map((mp) => ({ title: mp.name, sub: (fleet.mode === 'dealer' ? ownerName(mp.uid) + ' · ' : '') + mp.locationName, mowers: ms.filter((m) => m.map === mp.key), key: mp.key }));
+    const loose = ms.filter((m) => !m.map);
+    if (loose.length) groups.push({ title: 'No active map', sub: '', mowers: loose });
+    h += `<div class="grid2">${groups.filter((g) => g.mowers.length).map((g) => `<div class="card"><div class="row"><b style="font-size:15px">${esc(g.title)}</b><span class="muted">${esc(g.sub)}</span>${g.key ? `<button class="btn ghost sm" style="margin-left:auto" data-showmap="${esc(g.key)}">Map</button>` : ''}</div>
+      ${g.mowers.sort((a, b) => (b.errorCode ? 1 : 0) - (a.errorCode ? 1 : 0) || String(a.name).localeCompare(b.name)).map(mowerRow).join('')}</div>`).join('')}</div>`;
+    if (!ms.length && fleet) h += '<div class="muted">No mowers.</div>';
+    return h;
+  }
+  function mowerRow(m) {
+    const k = C.statusKind(m); const p = parkedBy(m); const rem = todayRemaining(m);
+    return `<div class="mrow" data-mower="${esc(m.uuid)}"><span class="dot k-${k}"></span>
+      <div><b>${esc(m.name)}</b><div class="muted">${esc(m.model)}</div></div>
+      <div><span class="${m.errorCode ? 'pill bad' : ''}">${esc(C.statusText(m))}</span>${p ? ` <span class="pill warn">parked</span>` : ''}<div class="muted">${ago(m.lastSeen)}</div></div>
+      <div class="hide-p">${battBar(m)}<div class="muted">${m.battery != null ? m.battery + '%' : ''}</div></div>
+      <div class="muted hide-p">${rem ? 'Today: ' + esc(rem) : 'Nothing left today'}</div></div>`;
+  }
+
+  // ---------- Mower drawer ----------
+  function renderDrawer() {
+    const m = drawer && mowerByUuid(drawer);
+    if (!m) return '';
+    const map = m.map && fleet.maps[m.map];
+    const hist = (S.history || []).filter((e) => e.u === m.uuid).slice(-12).reverse();
+    const link = kressLink(m);
+    const slots = m.slots.filter((s) => s.enabled);
+    return `<div class="drawer"><div class="row"><span class="dot k-${C.statusKind(m)}"></span><b style="font-size:18px">${esc(m.name)}</b><button class="btn ghost sm" style="margin-left:auto" id="closeDrawer">Close</button></div>
+      <div class="muted">${esc(m.model)} · ${esc(m.serial)}${map ? ' · ' + esc(map.name) : ''}</div>
+      <div style="margin:10px 0"><span class="pill ${m.errorCode ? 'bad' : m.online ? 'ok' : ''}">${esc(C.statusText(m))}</span> <span class="muted">reported ${ago(m.lastSeen)}${m.gps && map ? ' · ' + esc(C.placeName(map, m.gps) || '') : ''}</span></div>
+      <div class="kv"><div>Battery<b>${m.battery != null ? m.battery + '%' : '—'}</b>${m.charging ? 'charging' : ''}</div><div>Blade left<b>${m.bladeLeftHrs != null ? m.bladeLeftHrs + ' h' : '—'}</b>${m.bladePctLeft != null ? m.bladePctLeft + '% of ' + m.bladeLifeHrs + ' h' : ''}</div>
+        <div>Work hours<b>${m.workHrs != null ? m.workHrs.toLocaleString() : '—'}</b></div><div>Charge cycles<b>${m.cycles != null ? m.cycles : '—'}</b></div>
+        <div>Distance<b>${m.distanceKm != null ? m.distanceKm.toLocaleString() + ' km' : '—'}</b></div><div>Firmware<b style="font-size:12px">${esc(m.fw || '—')}</b></div></div>
+      <h2>Schedule</h2>${slots.length ? `<ul>${slots.map((s) => `<li>${C.DAYNAMES[s.day]} ${C.minToClock(s.startMin)}–${C.minToClock(s.startMin + s.durMin)}${s.zones.length ? ' · ' + esc(s.zones.map((z) => zname(m, z)).join(', ')) : ''}</li>`).join('')}</ul>` : '<div class="muted">No schedule.</div>'}
+      <h2>Error history (Fleet+)</h2>${hist.length ? `<ul>${hist.map((e) => `<li>${esc(new Date(e.t).toLocaleString())} — ${esc(C.ERROR_HINT[e.c] || 'error ' + e.c)}${e.p && map ? ' at ' + esc(C.placeName(map, e.p) || '') : ''}</li>`).join('')}</ul>` : '<div class="muted">None recorded yet.</div>'}
+      <div class="row" style="margin-top:14px"><button class="btn" data-orderfor="${esc(m.name)}">Park this mower…</button>${m.map ? `<button class="btn ghost" data-showmap="${esc(m.map)}">Show on map</button>` : ''}${link ? `<a class="btn ghost" style="text-decoration:none" href="${esc(link)}">Open in Kress</a>` : ''}</div></div>`;
+  }
+
+  // ---------- Map ----------
+  function project(maps, pad = 12, width = 800) {
+    const pts = [];
+    maps.forEach((mp) => [...mp.boundaries, ...mp.exclusions].forEach((b) => b.rings.forEach((r) => r.outer.forEach((p) => pts.push(p)))));
+    if (!pts.length) return null;
+    let minLat = Infinity; let maxLat = -Infinity; let minLng = Infinity; let maxLng = -Infinity;
+    pts.forEach(([la, ln]) => { if (la < minLat) minLat = la; if (la > maxLat) maxLat = la; if (ln < minLng) minLng = ln; if (ln > maxLng) maxLng = ln; });
+    const kx = Math.cos(((minLat + maxLat) / 2) * Math.PI / 180);
+    const w = (maxLng - minLng) * kx || 1e-6; const hgt = (maxLat - minLat) || 1e-6;
+    const scale = (width - pad * 2) / Math.max(w, hgt * 0.75);
+    const H = hgt * scale + pad * 2; const W = width;
+    const xo = (W - w * scale) / 2;
+    const f = (p) => [xo + (p[1] - minLng) * kx * scale, pad + (maxLat - p[0]) * scale];
+    const mPerUnit = (distPx) => distPx / scale / (Math.PI / 180) * 6371000 / 1; // not exact; used only for label sizing
+    return { f, W, H, scale, mPerUnit };
+  }
+  function pathOf(ring, f) {
+    const step = ring.length > 600 ? Math.ceil(ring.length / 600) : 1;
+    let d = ''; for (let i = 0; i < ring.length; i += step) { const [x, y] = f(ring[i]); d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }
+    return d + 'Z';
+  }
+  function svgMap(mp, opts = {}) {
+    const pr = project([mp], 14, opts.width || 800); if (!pr) return '<div class="muted" style="padding:20px">No map outline.</div>';
+    const { f, W, H } = pr; const s = Math.max(W, H) / ((opts.width || 800) <= 500 ? 380 : 800);
+    let g = '';
+    mp.boundaries.forEach((b) => b.rings.forEach((r) => { g += `<path d="${pathOf(r.outer, f)}${r.holes.map((hh) => pathOf(hh, f)).join('')}" fill="#bfe3c7" stroke="#2f8a46" stroke-width="${1.2 * s}" fill-rule="evenodd"/>`; }));
+    mp.zones.forEach((z) => z.rings.forEach((r) => { g += `<path d="${pathOf(r.outer, f)}" fill="none" stroke="#2f8a46" stroke-dasharray="${4 * s} ${3 * s}" stroke-width="${0.8 * s}"><title>${esc(z.name)}</title></path>`; }));
+    mp.exclusions.forEach((x) => x.rings.forEach((r) => { g += `<path d="${pathOf(r.outer, f)}" fill="#f2b8b2" stroke="#c0392b" stroke-width="${0.8 * s}"><title>No-go: ${esc(x.name || x.id)}</title></path>`; }));
+    if (opts.labels !== false) mp.zones.forEach((z) => { const r = z.rings[0]; if (!r || !r.outer.length) return; let la = 0; let ln = 0; r.outer.forEach((p) => { la += p[0]; ln += p[1]; }); const [x, y] = f([la / r.outer.length, ln / r.outer.length]); g += `<text x="${x}" y="${y}" font-size="${12 * s}" text-anchor="middle" fill="#1f4d2b" opacity=".85">${esc(z.name)}</text>`; });
+    mp.stations.forEach((st) => { const [x, y] = f(st.pos); g += `<rect x="${x - 7 * s}" y="${y - 7 * s}" width="${14 * s}" height="${14 * s}" rx="${3 * s}" fill="#1b1f1b"><title>Base station</title></rect><text x="${x}" y="${y + 4 * s}" font-size="${11 * s}" text-anchor="middle" fill="#ffd34d">⚡</text>`; });
+    (opts.clusters || []).forEach((c, i) => { const [x, y] = f(c.center); const r = (8 + Math.sqrt(c.count) * 5) * s; const hl = clusterFocus === i; g += `<circle cx="${x}" cy="${y}" r="${r}" fill="rgba(230,126,34,${hl ? 0.75 : 0.45})" stroke="${hl ? '#1b1f1b' : '#d35400'}" stroke-width="${(hl ? 2.5 : 1.5) * s}" data-cluster="${c.idx}" style="cursor:pointer"><title>${esc(c.pattern)}</title></circle><text x="${x}" y="${y + 4 * s}" font-size="${11 * s}" text-anchor="middle" fill="#fff" font-weight="700" pointer-events="none">${c.count}</text>`; });
+    const colors = { mowing: '#2f8a46', home: '#3b7dd8', returning: '#7a5cc7', error: '#c0392b', offline: '#9aa39a' };
+    fleet.mowers.filter((m) => m.map === mp.key && m.gps).forEach((m) => { const [x, y] = f(m.gps); g += `<g data-mower="${esc(m.uuid)}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="${7 * s}" fill="${colors[C.statusKind(m)]}" stroke="#fff" stroke-width="${2 * s}"><title>${esc(m.name)} — ${esc(C.statusText(m))}</title></circle><text x="${x + 10 * s}" y="${y + 4 * s}" font-size="${12 * s}" font-weight="700" fill="#1b1f1b" stroke="#fff" stroke-width="${3 * s}" paint-order="stroke">${esc(m.name)}</text></g>`; });
+    return `<div class="svgwrap"><svg viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" xmlns="http://www.w3.org/2000/svg">${g}</svg></div>`;
+  }
+  function renderMap() {
+    const maps = mapsInScope();
+    if (!maps.length) return '<div class="muted">No active maps.</div>';
+    const clusters = C.clusterStuck(S.history, fleet).map((c, i) => Object.assign(c, { idx: i }));
+    const legend = '<div class="legend"><span><i class="dot k-mowing"></i>mowing</span><span><i class="dot k-home"></i>home / charging</span><span><i class="dot k-error"></i>error</span><span><i class="dot k-offline"></i>offline</span><span><i class="dot" style="background:#e67e22"></i>stuck spot (count)</span><span><i class="dot" style="background:#f2b8b2"></i>no-go</span></div>';
+    let h = `<div class="chips"><button class="chip ${!mapFocus ? 'on' : ''}" data-mapfocus="">All maps (${maps.length})</button>${maps.map((m) => `<button class="chip ${mapFocus === m.key ? 'on' : ''}" data-mapfocus="${esc(m.key)}">${esc(m.name)}</button>`).join('')}</div>${legend}`;
+    if (mapFocus && fleet.maps[mapFocus]) {
+      const mp = fleet.maps[mapFocus];
+      const cl = clusters.filter((c) => c.map === mp.key);
+      h += `<div class="card"><div class="row"><b>${esc(mp.name)}</b><span class="muted">${esc((fleet.mode === 'dealer' ? ownerName(mp.uid) + ' · ' : '') + mp.locationName)} · ${fleet.mowers.filter((m) => m.map === mp.key).length} mowers · ${mp.zones.length} zones</span></div><div style="margin-top:10px">${svgMap(mp, { clusters: cl, width: 1000 })}</div>
+        ${cl.length ? `<h2>Stuck spots here</h2><ul>${cl.map((c) => `<li><a href="#" data-cluster="${c.idx}">${esc(c.pattern)}</a> <span class="muted">last ${ago(c.last)}</span></li>`).join('')}</ul>` : ''}</div>`;
+    } else {
+      h += `<div class="tiles">${maps.map((mp) => `<div class="card" style="margin:0"><div class="row"><b>${esc(mp.name)}</b><span class="muted">${esc(fleet.mode === 'dealer' ? ownerName(mp.uid) : mp.locationName)}</span><button class="btn ghost sm" style="margin-left:auto" data-mapfocus="${esc(mp.key)}">Open</button></div>
+        <div style="margin-top:8px">${svgMap(mp, { clusters: clusters.filter((c) => c.map === mp.key), width: 500, labels: false })}</div>
+        <div class="muted" style="margin-top:6px">${fleet.mowers.filter((m) => m.map === mp.key).map((m) => `<span class="dot k-${C.statusKind(m)}"></span> ${esc(m.name)}`).join(' &nbsp; ')}</div></div>`).join('')}</div>`;
+    }
+    return h;
+  }
+
+  // ---------- Issues ----------
+  function renderIssues() {
+    const ms = allMowers();
+    const now = ms.filter((m) => m.errorCode);
+    const inScope = (e) => !S.scopeOwner || String(e.o) === String(S.scopeOwner);
+    const hist = (S.history || []).filter(inScope);
+    const clusters = C.clusterStuck(hist, fleet, { stuckOnly: !issuesAll }).map((c, i) => Object.assign(c, { idx: i }));
+    const first = hist.length ? new Date(hist[0].rec || hist[0].t) : null;
+    let h = `<h2 style="margin-top:0">Right now</h2>`;
+    h += now.length ? `<div class="card" style="padding:4px 14px">${now.map(mowerRow).join('')}</div>` : '<div class="card muted">No mowers in error.</div>';
+    h += `<div class="row"><h2 style="flex:1">Stuck spots</h2><label class="muted"><input type="checkbox" id="issuesAll" ${issuesAll ? 'checked' : ''}> include all errors (rain, battery…)</label></div>`;
+    h += `<div class="muted" style="margin-bottom:8px">Fleet+ records each error with where it happened${first ? `, since ${first.toLocaleDateString()}` : ''} · ${hist.length} events. Errors within ~6 m on the same map are grouped. Patterns get clearer over the season.</div>`;
+    if (!clusters.length) h += '<div class="card muted">No stuck spots yet.</div>';
+    else h += `<div class="card" style="padding:6px 14px"><table class="resp"><thead><tr><th>#</th><th>Pattern</th><th>Where</th><th>Mowers</th><th>Last</th><th></th></tr></thead><tbody>${clusters.slice(0, 40).map((c, i) => `<tr><td data-l="#">${i + 1}</td><td data-l="Pattern"><b>${esc(c.pattern)}</b></td><td data-l="Where">${esc(c.where)}${c.mapName ? `<div class="muted">${esc(c.mapName)}</div>` : ''}</td><td data-l="Mowers">${c.mowers.map(([n, k]) => `${esc(n)} ×${k}`).join(', ')}</td><td data-l="Last">${ago(c.last)}</td><td>${c.map && fleet.maps[c.map] ? `<button class="btn ghost sm" data-gocluster="${c.idx}">Map</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+    const recent = hist.slice(-25).reverse();
+    if (recent.length) h += `<h2>Recent errors</h2><div class="card" style="padding:6px 14px"><table class="resp"><thead><tr><th>When</th><th>Mower</th><th>Error</th><th>Where</th></tr></thead><tbody>${recent.map((e) => { const mp = e.m && fleet.maps[e.m]; return `<tr><td data-l="When">${esc(new Date(e.t).toLocaleString())}</td><td data-l="Mower">${esc(e.n)}</td><td data-l="Error">${esc(C.ERROR_HINT[e.c] || 'error ' + e.c)}</td><td data-l="Where">${esc((mp && e.p && C.placeName(mp, e.p)) || '—')}${mp ? ` <span class="muted">${esc(mp.name)}</span>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
+    return h;
+  }
+
+  // ---------- Schedule ----------
+  function renderSchedule() {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const days = Array.from({ length: 7 }, (_, i) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + i));
+    const parks = S.orders.filter((o) => o.action === 'park' && !o.cancelled && new Date(o.end) > today);
+    const groups = mapsInScope().map((mp) => ({ mp, mowers: allMowers().filter((m) => m.map === mp.key) })).filter((g) => g.mowers.length);
+    const loose = allMowers().filter((m) => !m.map && m.slots.length);
+    if (loose.length) groups.push({ mp: { name: 'Read from mower (no active map)' }, mowers: loose });
+    const cellFor = (m, d) => {
+      const d2 = new Date(d.getTime() + DAY); let inner = '';
+      m.slots.filter((s) => s.enabled).forEach((s) => C.occurrences(s, d, d2).forEach((o) => {
+        const a = Math.max(0, (o.a - d) / DAY) * 100; const b = Math.min(1, (o.b - d) / DAY) * 100;
+        inner += `<div class="s" style="left:${a}%;width:${b - a}%" title="${C.fmtTime(o.a)}–${C.fmtTime(o.b)}${s.zones.length ? ' · ' + esc(s.zones.map((z) => zname(m, z)).join(', ')) : ''}"></div>`;
+      }));
+      parks.filter((o) => C.matchMowers(o, [m]).length).forEach((o) => {
+        const s = new Date(o.start); const e = new Date(o.end); if (e <= d || s >= d2) return;
+        const a = Math.max(0, (s - d) / DAY) * 100; const b = Math.min(1, (e - d) / DAY) * 100;
+        inner += `<div class="p" style="left:${a}%;width:${b - a}%" title="${esc(C.orderSummary(o))}"></div>`;
+      });
+      if (d.getTime() === today.getTime()) inner += `<div class="now" style="left:${((Date.now() - d) / DAY) * 100}%"></div>`;
+      return inner;
+    };
+    if (isPhone()) {
+      const d = days[schedDay];
+      let h = `<div class="chips">${days.map((x, i) => `<button class="chip ${i === schedDay ? 'on' : ''}" data-schedday="${i}">${i === 0 ? 'Today' : C.DAYNAMES[x.getDay()] + ' ' + x.getDate()}</button>`).join('')}</div>`;
+      h += '<div class="legend"><span><i class="dot" style="background:#7cc48f"></i>mowing slot</span><span><i class="dot" style="background:#e08a80"></i>parked by order</span></div>';
+      groups.forEach((g) => { h += `<h2>${esc(g.mp.name)}</h2><div class="card">${g.mowers.map((m) => `<div style="margin-bottom:10px"><div class="row"><b>${esc(m.name)}</b><span class="muted">${esc(m.model)}</span></div><div class="sched" style="grid-template-columns:1fr"><div class="c">${cellFor(m, d)}</div></div><div class="muted" style="font-size:11px;display:flex;justify-content:space-between"><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>12a</span></div></div>`).join('')}</div>`; });
+      return h;
+    }
+    let h = '<div class="legend"><span><i class="dot" style="background:#7cc48f"></i>mowing slot</span><span><i class="dot" style="background:#e08a80"></i>parked by a Fleet+ order</span><span><i class="dot" style="background:#c0392b"></i>now</span><span class="muted">Each day runs midnight → midnight; hover a bar for times and zones.</span></div>';
+    h += `<div class="card" style="padding:8px 12px"><div class="sched"><div class="h">Mower</div>${days.map((d, i) => `<div class="h">${i === 0 ? 'Today' : C.DAYNAMES[d.getDay()]} ${d.getMonth() + 1}/${d.getDate()}</div>`).join('')}`;
+    groups.forEach((g) => {
+      h += `<div class="mh">${esc(g.mp.name)}${g.mp.uid && fleet.mode === 'dealer' ? ` <span class="muted">${esc(ownerName(g.mp.uid))}</span>` : ''}</div>`;
+      g.mowers.forEach((m) => { h += `<div class="n" data-mower="${esc(m.uuid)}" style="cursor:pointer"><span class="dot k-${C.statusKind(m)}"></span> ${esc(m.name)}</div>${days.map((d) => `<div class="c">${cellFor(m, d)}</div>`).join('')}`; });
+    });
+    h += '</div></div>';
+    if (!groups.length) h += '<div class="muted">No schedules.</div>';
+    return h;
+  }
+
+  // ---------- Maintenance ----------
+  function renderCare() {
+    const ms = allMowers().slice().sort((a, b) => (a.bladePctLeft == null) - (b.bladePctLeft == null) || (a.bladePctLeft || 0) - (b.bladePctLeft || 0));
+    return `<div class="muted" style="margin-bottom:10px">Sorted by blade life left. Blade life comes from each model's spec (e.g. 135 h). Reset blade counters in Kress after changing blades.</div>
+      <div class="card" style="padding:6px 14px"><table class="resp"><thead><tr><th>Mower</th><th>Map</th><th>Blade left</th><th></th><th>Blade hrs</th><th>Charge cycles</th><th>Work hrs</th><th>Distance</th><th>Firmware</th><th>Last seen</th></tr></thead><tbody>
+      ${ms.map((m) => `<tr class="click" data-mower="${esc(m.uuid)}"><td data-l="Mower"><span class="dot k-${C.statusKind(m)}"></span> <b>${esc(m.name)}</b> <span class="muted">${esc(m.model)}</span></td><td data-l="Map">${esc(m.map && fleet.maps[m.map] ? fleet.maps[m.map].name : '—')}</td>
+        <td data-l="Blade left"><b style="color:${m.bladePctLeft != null && m.bladePctLeft < 10 ? '#c0392b' : 'inherit'}">${m.bladeLeftHrs != null ? m.bladeLeftHrs + ' h' : '—'}</b> <span class="muted">${m.bladePctLeft != null ? m.bladePctLeft + '%' : ''}</span></td><td data-l="">${bladeBar(m)}</td>
+        <td data-l="Blade hrs">${m.bladeHrs != null ? m.bladeHrs : '—'}</td><td data-l="Charge cycles">${m.cycles != null ? m.cycles : '—'}</td><td data-l="Work hrs">${m.workHrs != null ? m.workHrs.toLocaleString() : '—'}</td>
+        <td data-l="Distance">${m.distanceKm != null ? m.distanceKm.toLocaleString() + ' km' : '—'}</td><td data-l="Firmware" class="muted">${esc(m.fw || '—')}</td><td data-l="Last seen">${ago(m.lastSeen)}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+
   // ---------- Orders ----------
   const EXAMPLES = ['Park all mowers 3-6am tonight for irrigation', 'Skip mowing tomorrow for aerification', 'Hold mowers Saturday 7am-2pm for the member-guest', 'Park zone 3 Friday for topdressing', 'Resume all mowers'];
-
+  function ctx() {
+    const ms = allMowers(); const zmap = {};
+    ms.forEach((m) => (m.zones || []).forEach((z) => { if (z.name) (zmap[z.name] = zmap[z.name] || new Set()).add(z.id); }));
+    return { names: [...new Set(ms.map((m) => m.name))], models: [...new Set(ms.map((m) => m.model))], owners: fleet ? fleet.owners : [], zones: Object.entries(zmap).map(([name, ids]) => ({ name, ids: [...ids] })) };
+  }
   function renderOrders() {
-    const now = new Date();
-    const live = S.orders.filter((o) => ['active', 'upcoming'].includes(C.orderStatus(o, now))).sort((a, b) => new Date(a.start) - new Date(b.start));
-    let h = header();
-    if (confirmState) return h + renderConfirm();
-    h += `<div class="card"><b>Tell the fleet what to do</b><div class="muted">Plain English: what, when, and why.</div>
+    if (confirmState) return renderConfirm();
+    const live = S.orders.filter((o) => ['active', 'upcoming'].includes(C.orderStatus(o))).sort((a, b) => new Date(a.start) - new Date(b.start));
+    let h = `<div class="card"><b>Tell the fleet what to do</b><div class="muted">Plain English: what, when, and why.</div>
       <textarea id="cmd" placeholder="e.g. Park mowers 3-6am tonight for irrigation">${esc(draft ? draft.raw : '')}</textarea>
       <div class="chips">${EXAMPLES.map((e) => `<button class="chip" data-ex="${esc(e)}">${esc(e)}</button>`).join('')}</div>
       <button class="btn" id="parse">Plan it</button></div>`;
@@ -174,171 +422,129 @@
     h += `<h2>Active & upcoming</h2>${live.length ? live.map(orderCard).join('') : '<div class="muted">No orders.</div>'}`;
     return h;
   }
-
   function renderDraft(o) {
-    const plan = C.planOrder(o, mowers());
-    const s = new Date(o.start); const e = new Date(o.end);
-    const t = o.targets;
+    const plan = C.planOrder(o, allMowers()); const s = new Date(o.start); const e = new Date(o.end); const t = o.targets;
     const who = t.all ? 'All mowers' : [...t.names, ...t.models].join(', ');
     const zoneTxt = t.zoneNames && t.zoneNames.length ? t.zoneNames.join(', ') : t.zones.length ? 'zone ' + t.zones.join(', ') : '';
-    let h = `<div class="card" style="border-color:#1f4d2b">
-      <div class="row"><span class="pill ${o.action === 'park' ? 'warn' : 'ok'}">${o.action === 'park' ? 'PARK' : 'RESUME'}</span><b>${esc(who)}${zoneTxt ? ' · ' + esc(zoneTxt) : ''}</b></div>
-      <div style="margin:6px 0">${esc(C.fmtWindow(s, e))}</div>
-      <div class="muted">Why: ${esc(o.reason || '— (add “for …” so the crew knows)')}</div>
-      ${o.notes.length ? `<ul>${o.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+    let h = `<div class="card" style="border-color:#1f4d2b"><div class="row"><span class="pill ${o.action === 'park' ? 'warn' : 'ok'}">${o.action === 'park' ? 'PARK' : 'RESUME'}</span><b>${esc(who)}${zoneTxt ? ' · ' + esc(zoneTxt) : ''}</b></div>
+      <div style="margin:6px 0">${esc(C.fmtWindow(s, e))}</div><div class="muted">Why: ${esc(o.reason || '— (add “for …” so the crew knows)')}</div>
+      ${o.notes.length ? `<ul>${o.notes.map((n) => `<li class="muted">${esc(n)}</li>`).join('')}</ul>` : ''}
       ${!o.understood ? '<div class="banner warn" style="margin-top:8px">I didn’t find a day, time or reason. Check the window.</div>' : ''}`;
     if (o.action === 'park') {
-      h += `<div class="row" style="margin-top:8px"><div style="flex:1;min-width:140px"><label class="muted">Start</label><input type="datetime-local" id="ds" value="${toLocalInput(s)}"></div>
-        <div style="flex:1;min-width:140px"><label class="muted">End</label><input type="datetime-local" id="de" value="${toLocalInput(e)}"></div></div>
-        <h2>What this blocks</h2>`;
+      h += `<div class="row" style="margin-top:8px"><label style="flex:1;min-width:150px"><span class="muted">Start</span><br><input type="datetime-local" id="ds" value="${toLocalInput(s)}" style="width:100%"></label><label style="flex:1;min-width:150px"><span class="muted">End</span><br><input type="datetime-local" id="de" value="${toLocalInput(e)}" style="width:100%"></label></div><h2>What this blocks</h2>`;
       if (!plan.mowers) h += '<div class="muted">No mowers match. Check names or the customer filter.</div>';
       else {
         h += `<div class="muted">${plan.mowers} mower(s) · ${plan.affected} have runs in this window · ${Math.round(plan.minutesBlocked / 6) / 10} mower-hours blocked</div><ul>`;
-        plan.rows.forEach((r) => {
-          h += r.conflicts.length
-            ? `<li><b>${esc(r.mower.name)}</b> <span class="muted">(${esc(r.mower.model)})</span>: ${r.conflicts.map((c) => `${esc(C.fmtSlot(c.slot))} (${c.overlapMin} min)`).join('; ')}</li>`
-            : `<li>${esc(r.mower.name)} <span class="muted">— nothing scheduled then</span></li>`;
-        });
+        plan.rows.forEach((r) => { h += r.conflicts.length ? `<li><b>${esc(r.mower.name)}</b> <span class="muted">(${esc(r.mower.model)})</span>: ${r.conflicts.map((c) => `${esc(C.fmtSlot(c.slot))} (${c.overlapMin} min)`).join('; ')}</li>` : `<li>${esc(r.mower.name)} <span class="muted">— nothing scheduled then</span></li>`; });
         h += '</ul>';
       }
       const tooLong = e - s > C.LOOKAHEAD_DAYS * DAY;
-      if (canApply()) {
-        h += tooLong
-          ? `<div class="banner warn" style="margin-top:8px">Windows longer than ${C.LOOKAHEAD_DAYS} days can’t be sent automatically (schedules repeat weekly). Pause the map in the Kress app instead.</div>`
-          : `<label class="check"><input type="checkbox" id="apply" ${o.apply !== false ? 'checked' : ''}>Send to mowers (edits the map schedule, then puts it back when the window ends)</label>`;
-      } else {
-        h += '<div class="muted" style="margin-top:8px">Dealer view: plan only. Sign in with the course’s Fleet login to send orders to mowers.</div>';
-      }
+      if (canApply()) h += tooLong ? `<div class="banner warn" style="margin-top:8px">Windows longer than ${C.LOOKAHEAD_DAYS} days can’t be sent automatically (schedules repeat weekly). Pause the map in Kress instead.</div>` : `<label class="row" style="margin-top:10px"><input type="checkbox" id="apply" ${o.apply !== false ? 'checked' : ''}> Send to mowers (edits the map schedule, puts it back when the window ends)</label>`;
+      else h += '<div class="muted" style="margin-top:8px">Dealer view: plan only. Sign in with the course’s Fleet login to send orders.</div>';
     }
-    h += `<div class="row" style="margin-top:10px"><button class="btn" id="save" ${busy ? 'disabled' : ''}>${o.action === 'resume' ? 'Resume' : 'Save order'}</button><button class="btn ghost" id="copy">Copy for crew</button><button class="btn ghost" id="discard">Discard</button></div></div>`;
+    h += `<div class="row" style="margin-top:12px"><button class="btn" id="save" ${busy ? 'disabled' : ''}>${o.action === 'resume' ? 'Resume' : 'Save order'}</button><button class="btn ghost" id="copy">Copy for crew</button><button class="btn ghost" id="discard">Discard</button></div></div>`;
     return h;
   }
-
   function renderConfirm() {
     const cs = confirmState;
-    let h = `<div class="card" style="border-color:#a3261b"><b>${esc(cs.title)}</b><div class="muted" style="margin:4px 0 10px">${esc(cs.subtitle)}</div>`;
+    let h = `<div class="card" style="border-color:#a3261b;max-width:760px"><b style="font-size:16px">${esc(cs.title)}</b><div class="muted" style="margin:4px 0 12px">${esc(cs.subtitle)}</div>`;
     const changes = cs.preview.filter((r) => r.kind === 'apply' || r.kind === 'restore');
     if (!changes.length) h += '<div class="muted">No schedule changes needed right now.</div>';
-    changes.forEach((r) => {
-      const lines = C.describeChange(r.before, r.after, fleet);
-      h += `<div style="margin-bottom:10px"><b>${esc(r.mapName)}</b> <span class="pill ${r.kind === 'apply' ? 'warn' : 'ok'}">${r.kind === 'apply' ? 'edit' : 'restore'}</span><div class="diff">${esc(lines.join('\n') || '(slot order only)')}</div></div>`;
-    });
+    changes.forEach((r) => { h += `<div style="margin-bottom:10px"><b>${esc(r.mapName)}</b> <span class="pill ${r.kind === 'apply' ? 'warn' : 'ok'}">${r.kind === 'apply' ? 'edit' : 'restore'}</span><div class="diff">${esc(C.describeChange(r.before, r.after, fleet).join('\n') || '(slot order only)')}</div></div>`; });
     cs.preview.filter((r) => r.kind === 'conflict' || r.kind === 'error').forEach((r) => { h += `<div class="banner bad">${esc(r.mapName)}: ${esc(r.note)}</div>`; });
     if (cs.later) h += `<div class="banner info">${esc(cs.later)}</div>`;
-    h += `<div class="row"><button class="btn" id="confirm" ${busy ? 'disabled' : ''}>${busy ? 'Sending…' : esc(cs.okLabel)}</button><button class="btn ghost" id="back" ${busy ? 'disabled' : ''}>Back</button></div></div>`;
-    return h;
+    return h + `<div class="row"><button class="btn" id="confirm" ${busy ? 'disabled' : ''}>${busy ? 'Sending…' : esc(cs.okLabel)}</button><button class="btn ghost" id="back" ${busy ? 'disabled' : ''}>Back</button></div></div>`;
   }
-
   function orderCard(o) {
-    const st = C.orderStatus(o);
-    const cls = { active: 'warn', upcoming: 'info', done: '', cancelled: 'bad' }[st];
+    const st = C.orderStatus(o); const cls = { active: 'warn', upcoming: 'info', done: '', cancelled: 'bad' }[st];
     const plan = fleet ? C.planOrder(o, fleet.mowers) : { affected: 0, mowers: 0 };
     const sent = o.apply && Object.values(S.maps || {}).some((m) => (m.orderIds || []).includes(o.id));
-    const sendTag = o.apply ? (sent ? '<span class="pill ok">sent to mowers</span>' : st === 'done' || st === 'cancelled' ? '' : '<span class="pill info">will send</span>') : '<span class="pill">plan only</span>';
-    return `<div class="card"><div class="row"><span class="pill ${cls}">${st}</span>${sendTag}</div><div style="margin:6px 0">${esc(C.orderSummary(o))}</div>
+    const tag = o.apply ? (sent ? '<span class="pill ok">sent to mowers</span>' : st === 'done' || st === 'cancelled' ? '' : '<span class="pill info">will send</span>') : '<span class="pill">plan only</span>';
+    return `<div class="card"><div class="row"><span class="pill ${cls}">${st}</span>${tag}</div><div style="margin:6px 0">${esc(C.orderSummary(o))}</div>
       <div class="muted">“${esc(o.raw)}” · ${esc(o.author || '')} · ${plan.affected}/${plan.mowers} mowers have runs in window</div>
-      ${st === 'active' || st === 'upcoming' ? `<div class="row" style="margin-top:8px"><button class="btn danger" data-cancel="${esc(o.id)}">Cancel${o.apply ? ' & restore' : ''}</button><button class="btn ghost" data-copy="${esc(o.id)}">Copy</button></div>` : ''}</div>`;
+      ${st === 'active' || st === 'upcoming' ? `<div class="row" style="margin-top:8px"><button class="btn danger sm" data-cancel="${esc(o.id)}">Cancel${o.apply ? ' & restore' : ''}</button><button class="btn ghost sm" data-copy="${esc(o.id)}">Copy</button></div>` : ''}</div>`;
   }
 
-  // ---------- Board ----------
-  function renderBoard() {
-    let h = header() + `<input id="filter" placeholder="Filter by name, model, serial" value="${esc(filter)}" style="margin-bottom:10px">`;
-    const now = new Date();
-    const list = mowers().filter((m) => !filter || `${m.name} ${m.model} ${m.serial}`.toLowerCase().includes(filter.toLowerCase())).sort((a, b) => (b.online - a.online) || String(a.name).localeCompare(String(b.name)));
-    if (fleet && !list.length) h += '<div class="muted">No mowers.</div>';
-    for (const m of list) {
-      const parked = S.orders.find((o) => o.action === 'park' && C.orderStatus(o, now) === 'active' && C.matchMowers(o, [m]).length);
-      const seen = m.lastSeen ? new Date(m.lastSeen) : null; const age = seen ? Math.floor((now - seen) / DAY) : null;
-      const map = m.map && fleet.maps[m.map];
-      const zname = (id) => { const z = (m.zones || []).find((x) => x.id === id); return z && z.name ? z.name : 'z' + id; };
-      const slots = m.slots.filter((s) => s.enabled);
-      h += `<div class="card"><div class="row"><b style="font-size:16px">${esc(m.name)}</b><span class="muted">${esc(m.model)} · ${esc(m.serial)}</span></div>
-        <div class="row" style="margin:6px 0"><span class="pill ${m.online ? 'ok' : ''}">${m.online ? 'online' : 'offline'}</span>
-          ${m.statusCode != null ? `<span class="pill">${esc(m.statusCode)}${C.STATUS_HINT[m.statusCode] ? ' · ' + esc(C.STATUS_HINT[m.statusCode]) + '?' : ''}</span>` : ''}
-          ${m.errorCode ? `<span class="pill bad">err ${esc(m.errorCode)}${C.ERROR_HINT[m.errorCode] ? ' · ' + esc(C.ERROR_HINT[m.errorCode]) + '?' : ''}</span>` : ''}
-          ${parked ? `<span class="pill warn">parked · ${esc(parked.reason || 'order')}</span>` : ''}
-          ${fleet.mode === 'dealer' && !S.scopeOwner ? `<span class="muted">${esc(ownerName(m.owner))}</span>` : ''}
-          ${map ? `<span class="muted">map: ${esc(map.name)}</span>` : ''}</div>
-        ${m.battery != null ? `<div class="bar"><i style="width:${Math.max(0, Math.min(100, m.battery))}%"></i></div>` : ''}
-        <div class="grid">
-          <div class="kv">Battery<b>${m.battery != null ? m.battery + '%' : '—'}</b>${m.charging ? 'charging' : ''}</div>
-          <div class="kv">Charge cycles<b>${m.cycles != null ? m.cycles : '—'}</b></div>
-          <div class="kv">Work hrs<b>${m.workHrs != null ? m.workHrs.toLocaleString() : '—'}</b></div>
-          <div class="kv">Blade hrs<b>${m.bladeHrs != null ? m.bladeHrs.toLocaleString() : '—'}</b></div>
-          <div class="kv">Distance<b>${m.distanceKm != null ? m.distanceKm.toLocaleString() + ' km' : '—'}</b></div>
-          <div class="kv">Last seen<b>${seen ? (age === 0 ? C.fmtTime(seen) : age + 'd ago') : '—'}</b></div></div>
-        <div class="muted" style="margin-top:8px">${slots.length ? 'Schedule: ' + slots.map((s) => `${C.DAYNAMES[s.day]} ${C.minToClock(s.startMin)}–${C.minToClock(s.startMin + s.durMin)}${s.zones.length ? ' · ' + s.zones.map(zname).join('/') : ''}`).map(esc).join(' | ') : 'No schedule slots.'}${m.slotSource === 'device' && slots.length ? ' <i>(read from mower; times assumed)</i>' : ''}</div>
-      </div>`;
-    }
-    return h;
-  }
-
-  // ---------- Log ----------
+  // ---------- Log / More ----------
   function renderLog() {
-    let h = header() + `<div class="card"><label class="muted">Your name on orders</label><input id="author" value="${esc(S.author)}"></div>
-      <div class="row" style="margin-bottom:10px"><button class="btn ghost" id="export">Copy orders as text</button><button class="btn ghost" id="exportjson">Copy JSON backup</button></div>`;
+    let h = `<div class="card row"><label style="flex:1">Your name on orders<br><input id="author" value="${esc(S.author)}" style="width:100%"></label></div>
+      <div class="row" style="margin-bottom:10px"><button class="btn ghost sm" id="export">Copy orders as text</button><button class="btn ghost sm" id="exportjson">Copy backup (JSON)</button></div>`;
     const evs = S.events || [];
-    if (evs.length) h += `<h2>Schedule changes</h2><div class="card">${evs.slice(0, 30).map((e) => `<div class="muted">${esc(new Date(e.at).toLocaleString())} — ${esc(e.text)}</div>`).join('')}</div>`;
+    if (evs.length) h += `<h2>Schedule changes</h2><div class="card">${evs.slice(0, 40).map((e) => `<div class="muted">${esc(new Date(e.at).toLocaleString())} — ${esc(e.text)}</div>`).join('')}</div>`;
     h += '<h2>All orders</h2>' + ([...S.orders].sort((a, b) => new Date(b.created) - new Date(a.created)).map(orderCard).join('') || '<div class="muted">No orders yet.</div>');
-    h += `<div class="muted" style="margin-top:14px">Orders are stored on this device. Fleet+ v${VERSION}.</div>`;
-    return h;
+    return h + `<div class="muted" style="margin-top:14px">Orders and error history are stored on this device. Fleet+ v${VERSION}.</div>`;
+  }
+  function renderMore() {
+    return `<div class="card" style="padding:4px 0">${[['schedule', '▦ Schedule', 'Every mower’s week, with park orders'], ['care', '⚙ Maintenance', 'Blades, charge cycles, firmware'], ['log', '☰ Log', 'Schedule changes and all orders']].map(([k, a, b]) => `<div class="mrow" style="grid-template-columns:1fr" data-nav="${k}"><div><b>${a}</b><div class="muted">${b}</div></div></div>`).join('')}</div>
+      <label class="row card"><input type="checkbox" id="autoOpen" ${S.autoOpen ? 'checked' : ''}> Open Fleet+ first when I visit Kress Fleet</label>`;
   }
 
-  function copy(text) { (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Copied'), () => prompt('Copy this:', text)); }
-  function toast(msg) { const t = document.createElement('div'); t.textContent = msg; t.style.cssText = 'position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:#1b1f1b;color:#fff;padding:8px 14px;border-radius:8px;font-size:14px;z-index:2147483647'; root.appendChild(t); setTimeout(() => t.remove(), 1600); }
-
+  // ---------- render + events ----------
   function render() {
-    const main = $('#main'); if (!main) return;
-    main.innerHTML = tab === 'orders' ? renderOrders() : tab === 'board' ? renderBoard() : renderLog();
+    renderSide(); renderTop();
+    let body = banners();
+    if (!fleet && loading) body += '<div class="muted">Loading your fleet…</div>';
+    else if (fleet) body += ({ overview: renderOverview, map: renderMap, issues: renderIssues, schedule: renderSchedule, orders: renderOrders, care: renderCare, log: renderLog, more: renderMore }[view] || renderOverview)();
+    $('#content').innerHTML = body;
+    $('#drawerHost').innerHTML = renderDrawer();
     bind();
   }
+  function copy(text) { (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Copied'), () => prompt('Copy this:', text)); }
+  function toast(msg) { const t = document.createElement('div'); t.textContent = msg; t.style.cssText = 'position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#1b1f1b;color:#fff;padding:8px 14px;border-radius:8px;font-size:14px;z-index:2147483647'; root.appendChild(t); setTimeout(() => t.remove(), 1600); }
+  const go = (v) => { view = v; drawer = null; render(); const c = $('.main'); if (c) c.scrollTop = 0; };
 
-  // Build a preview of what saving/cancelling would do, then ask before writing.
   async function preview(nextState, info) {
     busy = true; render();
-    try {
-      const sim = JSON.parse(JSON.stringify(nextState));
-      const res = await C.reconcile({ api, fleet, state: sim, dryRun: true });
-      confirmState = Object.assign({ preview: res, nextState }, info);
-    } catch (e) { banner = { cls: 'bad', text: e.message }; }
-    busy = false; render();
+    try { const sim = JSON.parse(JSON.stringify(nextState)); const res = await C.reconcile({ api, fleet, state: sim, dryRun: true }); confirmState = Object.assign({ preview: res, nextState }, info); } catch (e) { banner = { cls: 'bad', text: e.message }; }
+    busy = false; view = 'orders'; render();
   }
-
   async function commit() {
     busy = true; render();
     try {
       S = confirmState.nextState;
-      const res = await withLock(() => C.reconcile({ api, fleet, state: S }));
+      const res = await withLock(() => C.reconcile({ api, fleet, state: S })); mapsDirty = true;
       res.filter((r) => r.kind === 'apply' || r.kind === 'restore').forEach((r) => logEvent(`${r.kind === 'apply' ? 'Applied park window to' : 'Restored schedule on'} ${r.mapName}`));
       const bad = res.filter((r) => r.kind === 'conflict' || r.kind === 'error');
       banner = bad.length ? { cls: 'bad', text: bad.map((r) => `${r.mapName}: ${r.note}`).join(' · ') } : { cls: 'ok', text: confirmState.done };
-      await persist();
-      confirmState = null; draft = null;
-      fleet = await C.loadFleet(api);
-    } catch (e) { banner = { cls: 'bad', text: 'Nothing more was sent: ' + e.message }; await persist(); }
+      await persist(); confirmState = null; draft = null; fleet = await C.loadFleet(api);
+    } catch (e) { banner = { cls: 'bad', text: 'Nothing more was sent: ' + e.message }; mapsDirty = true; await persist(); }
     busy = false; render();
   }
 
   function bind() {
-    const d = $('#dismiss'); if (d) d.onclick = (e) => { e.preventDefault(); banner = null; render(); };
-    const sc = $('#scope'); if (sc) sc.onchange = () => { S.scopeOwner = sc.value; persist(); render(); };
-    root.querySelectorAll('[data-ex]').forEach((b) => { b.onclick = () => { $('#cmd').value = b.dataset.ex; }; });
-    const parse = $('#parse');
-    if (parse) parse.onclick = () => { const txt = $('#cmd').value.trim(); if (!txt) return; draft = C.parseOrder(txt, new Date(), ctx()); draft.scopeOwner = S.scopeOwner || ''; draft.apply = canApply(); render(); };
-    const cmd = $('#cmd'); if (cmd) cmd.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); parse.click(); } };
-    const ds = $('#ds'); const de = $('#de');
-    if (ds) ds.onchange = () => { const v = new Date(ds.value); if (!isNaN(v)) { draft.start = v.toISOString(); render(); } };
-    if (de) de.onchange = () => { const v = new Date(de.value); if (!isNaN(v)) { draft.end = v.toISOString(); render(); } };
-    const ap = $('#apply'); if (ap) ap.onchange = () => { draft.apply = ap.checked; };
-    const save = $('#save');
-    if (save) save.onclick = async () => {
+    const on = (sel, ev, fn) => root.querySelectorAll(sel).forEach((el) => { el['on' + ev] = (e) => fn(el, e); });
+    on('[data-nav]', 'click', (el) => go(el.dataset.nav));
+    on('[data-kress]', 'click', (el) => { toggle(false); location.href = el.dataset.kress; });
+    on('[data-close]', 'click', () => toggle(false));
+    on('#closeApp', 'click', () => toggle(false));
+    on('#refresh', 'click', () => refresh());
+    on('#dismiss', 'click', (el, e) => { e.preventDefault(); banner = null; render(); });
+    on('#autoOpen', 'change', (el) => { S.autoOpen = el.checked; persist(); });
+    on('#scope', 'change', (el) => { S.scopeOwner = el.value; mapFocus = ''; persist(); render(); });
+    on('[data-mower]', 'click', (el, e) => { e.stopPropagation(); drawer = el.dataset.mower; render(); });
+    on('#closeDrawer', 'click', () => { drawer = null; render(); });
+    on('[data-showmap]', 'click', (el) => { mapFocus = el.dataset.showmap; clusterFocus = null; go('map'); });
+    on('[data-mapfocus]', 'click', (el) => { mapFocus = el.dataset.mapfocus; clusterFocus = null; render(); });
+    on('[data-cluster]', 'click', (el, e) => { e.preventDefault(); clusterFocus = Number(el.dataset.cluster); render(); });
+    on('[data-gocluster]', 'click', (el) => { const c = C.clusterStuck(S.history, fleet, { stuckOnly: !issuesAll })[Number(el.dataset.gocluster)]; const all = C.clusterStuck(S.history, fleet); clusterFocus = all.findIndex((x) => x.map === c.map && x.center[0] === c.center[0]); mapFocus = c.map; go('map'); });
+    on('#issuesAll', 'change', (el) => { issuesAll = el.checked; render(); });
+    on('[data-schedday]', 'click', (el) => { schedDay = Number(el.dataset.schedday); render(); });
+    on('[data-orderfor]', 'click', (el) => { drawer = null; draft = null; view = 'orders'; render(); const c = $('#cmd'); c.value = `Park ${el.dataset.orderfor} `; c.focus(); });
+    // orders
+    on('[data-ex]', 'click', (el) => { $('#cmd').value = el.dataset.ex; });
+    const parse = () => { const txt = $('#cmd').value.trim(); if (!txt) return; draft = C.parseOrder(txt, new Date(), ctx()); draft.scopeOwner = S.scopeOwner || ''; draft.apply = canApply(); render(); };
+    on('#parse', 'click', parse);
+    on('#cmd', 'keydown', (el, e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); parse(); } });
+    on('#ds', 'change', (el) => { const v = new Date(el.value); if (!isNaN(v)) { draft.start = v.toISOString(); render(); } });
+    on('#de', 'change', (el) => { const v = new Date(el.value); if (!isNaN(v)) { draft.end = v.toISOString(); render(); } });
+    on('#apply', 'change', (el) => { draft.apply = el.checked; });
+    on('#save', 'click', async () => {
       const o = Object.assign({}, draft, { id: 'o' + Date.now().toString(36), created: new Date().toISOString(), author: S.author });
       const next = JSON.parse(JSON.stringify(S));
       if (o.action === 'resume') {
         const hit = next.orders.filter((x) => x.action === 'park' && ['active', 'upcoming'].includes(C.orderStatus(x)) && (o.targets.all || x.targets.all || x.targets.names.some((n) => o.targets.names.includes(n)) || x.targets.models.some((n) => o.targets.models.includes(n))));
         hit.forEach((x) => { x.cancelled = new Date().toISOString(); });
-        o.apply = false; o.end = new Date().toISOString();
-        next.orders.push(o);
+        o.apply = false; o.end = new Date().toISOString(); next.orders.push(o);
         if (canApply() && hit.some((x) => x.apply)) return preview(next, { title: `Resume: cancel ${hit.length} order(s) and restore schedules`, subtitle: 'These maps go back to the schedule they had before Fleet+ edited them.', okLabel: 'Restore schedules', done: 'Schedules restored.' });
         S = next; await persist(); draft = null; banner = { cls: 'ok', text: hit.length ? `Cancelled ${hit.length} order(s).` : 'Nothing was parked.' }; render(); return;
       }
@@ -346,40 +552,40 @@
       if (new Date(o.end) - new Date(o.start) > C.LOOKAHEAD_DAYS * DAY) o.apply = false;
       next.orders.push(o);
       if (o.apply && canApply()) {
-        const later = new Date(o.start) - Date.now() > C.LOOKAHEAD_DAYS * DAY ? `This starts more than ${C.LOOKAHEAD_DAYS} days out, so nothing changes yet. Fleet+ sends it when the window is within ${C.LOOKAHEAD_DAYS} days (next time Fleet+ runs).` : null;
+        const later = new Date(o.start) - Date.now() > C.LOOKAHEAD_DAYS * DAY ? `This starts more than ${C.LOOKAHEAD_DAYS} days out, so nothing changes yet. Fleet+ sends it when the window is within ${C.LOOKAHEAD_DAYS} days.` : null;
         return preview(next, { title: 'Send to mowers?', subtitle: `${C.orderSummary(o)}. Fleet+ edits these map schedules now and restores them after ${C.fmtTime(new Date(o.end))} ${new Date(o.end).toLocaleDateString()}.`, okLabel: 'Confirm & send', done: 'Order sent. Schedules will be restored when it ends.', later });
       }
       S = next; await persist(); draft = null; toast('Saved'); render();
-    };
-    const cp = $('#copy'); if (cp) cp.onclick = () => copy(C.orderSummary(draft));
-    const dc = $('#discard'); if (dc) dc.onclick = () => { draft = null; render(); };
-    const cf = $('#confirm'); if (cf) cf.onclick = () => commit();
-    const bk = $('#back'); if (bk) bk.onclick = () => { confirmState = null; render(); };
-    root.querySelectorAll('[data-cancel]').forEach((b) => {
-      b.onclick = async () => {
-        const next = JSON.parse(JSON.stringify(S)); const o = next.orders.find((x) => x.id === b.dataset.cancel); if (!o) return;
-        o.cancelled = new Date().toISOString();
-        if (o.apply && canApply()) return preview(next, { title: 'Cancel order and restore schedules?', subtitle: C.orderSummary(o), okLabel: 'Cancel & restore', done: 'Order cancelled.' });
-        S = next; await persist(); render();
-      };
     });
-    root.querySelectorAll('[data-copy]').forEach((b) => { b.onclick = () => { const o = S.orders.find((x) => x.id === b.dataset.copy); if (o) copy(C.orderSummary(o)); }; });
-    root.querySelectorAll('[data-force]').forEach((b) => {
-      b.onclick = async () => {
-        if (!confirm('Overwrite the schedule someone changed in the Kress app with the Fleet+ version?')) return;
-        busy = true; render();
-        try { S.maps[b.dataset.force].conflict = null; await withLock(() => C.reconcile({ api, fleet, state: S, force: true, onlyKeys: [b.dataset.force] })); logEvent('Overwrote schedule after conflict'); await persist(); fleet = await C.loadFleet(api); banner = { cls: 'ok', text: 'Schedule overwritten.' }; } catch (e) { banner = { cls: 'bad', text: e.message }; }
-        busy = false; render();
-      };
+    on('#copy', 'click', () => copy(C.orderSummary(draft)));
+    on('#discard', 'click', () => { draft = null; render(); });
+    on('#confirm', 'click', () => commit());
+    on('#back', 'click', () => { confirmState = null; render(); });
+    on('[data-cancel]', 'click', async (el) => {
+      const next = JSON.parse(JSON.stringify(S)); const o = next.orders.find((x) => x.id === el.dataset.cancel); if (!o) return;
+      o.cancelled = new Date().toISOString();
+      if (o.apply && canApply()) return preview(next, { title: 'Cancel order and restore schedules?', subtitle: C.orderSummary(o), okLabel: 'Cancel & restore', done: 'Order cancelled.' });
+      S = next; await persist(); render();
     });
-    root.querySelectorAll('[data-forget]').forEach((b) => { b.onclick = async () => { delete S.maps[b.dataset.forget]; logEvent('Kept Kress schedule after conflict; Fleet+ will not restore that map'); await persist(); render(); }; });
-    const f = $('#filter'); if (f) f.oninput = () => { filter = f.value; const pos = f.selectionStart; render(); const nf = $('#filter'); nf.focus(); nf.setSelectionRange(pos, pos); };
-    const au = $('#author'); if (au) au.onchange = () => { S.author = au.value.trim(); persist(); };
-    const ex = $('#export'); if (ex) ex.onclick = () => copy(S.orders.filter((o) => !o.cancelled).sort((a, b) => new Date(a.start) - new Date(b.start)).map(C.orderSummary).join('\n'));
-    const ej = $('#exportjson'); if (ej) ej.onclick = () => copy(JSON.stringify(S, null, 2));
+    on('[data-copy]', 'click', (el) => { const o = S.orders.find((x) => x.id === el.dataset.copy); if (o) copy(C.orderSummary(o)); });
+    on('[data-force]', 'click', async (el) => {
+      if (!confirm('Overwrite the schedule someone changed in the Kress app with the Fleet+ version?')) return;
+      busy = true; render();
+      try { S.maps[el.dataset.force].conflict = null; await withLock(() => C.reconcile({ api, fleet, state: S, force: true, onlyKeys: [el.dataset.force] })); mapsDirty = true; logEvent('Overwrote schedule after conflict'); await persist(); fleet = await C.loadFleet(api); banner = { cls: 'ok', text: 'Schedule overwritten.' }; } catch (e) { banner = { cls: 'bad', text: e.message }; }
+      busy = false; render();
+    });
+    on('[data-forget]', 'click', async (el) => { delete S.maps[el.dataset.forget]; mapsDirty = true; logEvent('Kept Kress schedule after conflict; Fleet+ will not restore that map'); await persist(); render(); });
+    on('#author', 'change', (el) => { S.author = el.value.trim(); persist(); });
+    on('#export', 'click', () => copy(S.orders.filter((o) => !o.cancelled).sort((a, b) => new Date(a.start) - new Date(b.start)).map(C.orderSummary).join('\n')));
+    on('#exportjson', 'click', () => copy(JSON.stringify(S, null, 2)));
   }
 
   window.__fleetPlus = { toggle, refresh, version: VERSION };
   render();
-  if (window.__fleetPlusOpenOnLoad) toggle(true);
+  rawLoad().then((s) => {
+    S = Object.assign({}, DEFAULTS, s);
+    // Open on the Kress home/map page (not deep pages people navigated to on purpose).
+    const home = /^\/(home|users\/\d+\/locations)\/?$/.test(location.pathname);
+    if (window.__fleetPlusOpenOnLoad || (S.autoOpen && home)) toggle(true);
+  });
 })();

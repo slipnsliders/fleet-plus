@@ -1,19 +1,19 @@
 {
-"version": "0.2.0",
+"version": "0.3.0",
 "files": [
 {
 "p": "background.js",
-"h": "ba9cc452d234a5a025b50273c24f80dbd849c3663042867059a3bafcd90e09fc",
-"s": 2491
+"h": "14d3dc2ac1fda89a20e0199f362986361aed02ed25b43905150a277ac27eab26",
+"s": 3169
 },
 {
 "p": "core.js",
-"h": "4f840fd679d725fbcf987f43f2d45bb415b982d335a6380c255746f80b18cf32",
-"s": 28499
+"h": "efaa2c0f8e170fb16c02fefb56f0d578c29f113de195d5448ebf27ac093cb025",
+"s": 37082
 },
 {
 "p": "manifest.json",
-"h": "ab927e43a4a69d76d99fb19ab052a0a18619dd9f47a81c310dbb26ab9b0eacc3",
+"h": "1faf30f4fcd040fa14f2f458b71a80452aea6881acf43b04e3051772aaca7f4e",
 "s": 778
 },
 {
@@ -28,8 +28,8 @@
 },
 {
 "p": "ui.js",
-"h": "46aefa744f3e19979ecfe10fcb31dcf576081b4c4b1fbe8604ce851d8c5e7210",
-"s": 30005
+"h": "c7a067951cb3897a1d61ec92aa3755417080fac47adfd8801237ce3b923f4b5e",
+"s": 57962
 },
 {
 "p": "updater.js",

@@ -77,3 +77,23 @@ console.log('carve ok');
   assert.equal(r.length, 0);
   console.log('reconcile ok');
 })().catch(e => { console.error(e); process.exit(1); });
+
+// ---- stuck-spot history + clustering
+(() => {
+  const sq = (lat, lng, d) => [[lat, lng], [lat + d, lng], [lat + d, lng + d], [lat, lng + d]];
+  const map = { key: 'K', name: 'GTC Range', zones: [{ id: 3, name: 'Target Greens', rings: [{ outer: sq(43.7, -111.1, 0.001), holes: [] }] }], exclusions: [] };
+  const fleet = { maps: { K: map }, mowers: [] };
+  const st = { history: [] };
+  const mk = (name, code, lat, lng, h, day) => ({ uuid: name, name, map: 'K', owner: 1, errorCode: code, gps: [lat, lng], lastSeen: new Date(2026, 6, day, h, 10).toISOString() });
+  // Same spot (within ~3 m), mostly early morning, plus an unrelated rain delay and a far-away trap
+  fleet.mowers = [mk('Range 2', 9, 43.7005, -111.0995, 7, 1)]; C.recordSnapshot(st, fleet);
+  fleet.mowers = [mk('Range 2', 9, 43.70051, -111.09951, 6, 3)]; C.recordSnapshot(st, fleet);
+  C.recordSnapshot(st, fleet); // same report again → no duplicate
+  fleet.mowers = [mk('Range 2', 1, 43.70052, -111.09949, 8, 5), mk('Range 1', 5, 43.7005, -111.0995, 7, 5)]; C.recordSnapshot(st, fleet);
+  fleet.mowers = [mk('Range 1', 1, 43.7100, -111.0900, 15, 6)]; C.recordSnapshot(st, fleet);
+  assert.equal(st.history.length, 5);
+  const cl = C.clusterStuck(st.history, fleet);
+  assert.equal(cl.length, 2); assert.equal(cl[0].count, 3); assert.equal(cl[0].where, 'Target Greens');
+  assert.ok(/Range 2: 3× stuck \(wheel motor blocked ×2, trapped ×1\) at Target Greens \(GTC Range\); mostly early morning/.test(cl[0].pattern), cl[0].pattern);
+  console.log('stuck ok:', cl[0].pattern, '|', cl[1].pattern);
+})();

@@ -1,6 +1,7 @@
-/* Fleet+ background: keeps confirmed orders in sync while Chrome is open.
- * Every 10 minutes: send park windows that are now due, restore schedules whose order ended.
- * Only acts on orders someone already confirmed in the panel.
+/* Fleet+ background (while Chrome is open), every 10 minutes:
+ *  - records any mower errors with their position (stuck-spot history), for dealer and fleet logins
+ *  - fleet logins: sends park windows that are now due and restores schedules whose order ended
+ * Only acts on orders someone already confirmed in the app.
  */
 importScripts('core.js', 'updater.js');
 const C = self.FleetPlusCore;
@@ -20,10 +21,6 @@ async function token() {
 }
 
 async function tick() {
-  const st = (await chrome.storage.local.get(KEY))[KEY];
-  if (!st) return;
-  const work = (st.orders || []).some((o) => o.apply && !o.cancelled && new Date(o.end) > new Date(Date.now() - 864e5)) || Object.keys(st.maps || {}).length;
-  if (!work) return;
   const lock = (await chrome.storage.local.get(LK))[LK];
   if (lock && Date.now() - lock < 60000) return;
   await chrome.storage.local.set({ [LK]: Date.now() });
@@ -31,20 +28,34 @@ async function tick() {
     const api = C.makeApi({ getToken: token });
     let fleet;
     try { fleet = await C.loadFleet(api); } catch (e) { return; } // not signed in; try next tick
-    if (fleet.mode !== 'fleet') return;
-    const res = await C.reconcile({ api, fleet, state: st });
-    const changed = res.filter((r) => r.kind === 'apply' || r.kind === 'restore');
-    if (changed.length) {
-      st.events = [...changed.map((r) => ({ at: new Date().toISOString(), text: `(background) ${r.kind === 'apply' ? 'Applied park window to' : 'Restored schedule on'} ${r.mapName}` })), ...(st.events || [])].slice(0, 200);
+    const st = Object.assign({ orders: [], maps: {}, history: [], events: [] }, (await chrome.storage.local.get(KEY))[KEY]);
+    const added = C.recordSnapshot(st, fleet);
+    let changed = []; let bad = [];
+    if (fleet.mode === 'fleet') {
+      const work = st.orders.some((o) => o.apply && !o.cancelled) || Object.keys(st.maps || {}).length;
+      if (work) {
+        const res = await C.reconcile({ api, fleet, state: st });
+        changed = res.filter((r) => r.kind === 'apply' || r.kind === 'restore');
+        bad = res.filter((r) => r.kind === 'conflict' || r.kind === 'error');
+      }
     }
-    await chrome.storage.local.set({ [KEY]: st });
-    const bad = res.filter((r) => r.kind === 'conflict' || r.kind === 'error');
-    if (bad.length) chrome.action.setBadgeText({ text: '!' }); else chrome.action.setBadgeText({ text: '' });
+    // Merge into the freshest copy so edits made in the app meanwhile aren't lost.
+    const fresh = Object.assign({ orders: [], maps: {}, history: [], events: [] }, (await chrome.storage.local.get(KEY))[KEY]);
+    fresh.history = C.mergeHistory(fresh.history, st.history);
+    if (fleet.mode === 'fleet') fresh.maps = st.maps;
+    if (changed.length) {
+      fresh.events = [...changed.map((r) => ({ at: new Date().toISOString(), text: `(background) ${r.kind === 'apply' ? 'Applied park window to' : 'Restored schedule on'} ${r.mapName}` })), ...(fresh.events || [])].slice(0, 200);
+    }
+    await chrome.storage.local.set({ [KEY]: fresh });
+    const errNow = fleet.mowers.filter((m) => m.errorCode).length;
+    chrome.action.setBadgeText({ text: bad.length ? '!' : errNow ? String(errNow) : '' });
+    chrome.action.setBadgeBackgroundColor({ color: '#c0392b' });
+    void added;
   } finally {
     await chrome.storage.local.remove(LK);
   }
 }
 
-chrome.runtime.onInstalled.addListener(() => chrome.alarms.create('fleetplus', { periodInMinutes: 10 }));
-chrome.runtime.onStartup.addListener(() => chrome.alarms.create('fleetplus', { periodInMinutes: 10 }));
+chrome.runtime.onInstalled.addListener(() => chrome.alarms.create('fleetplus', { periodInMinutes: 10, delayInMinutes: 1 }));
+chrome.runtime.onStartup.addListener(() => chrome.alarms.create('fleetplus', { periodInMinutes: 10, delayInMinutes: 1 }));
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'fleetplus') tick(); });
