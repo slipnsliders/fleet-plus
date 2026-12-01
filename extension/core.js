@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.9.0';
+  const VERSION = '0.10.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -418,7 +418,11 @@
       if (!forLen) notes.push('No time given, so I set now for 2 hours. Say “for 3 hours” or “until noon” to change it.');
       return { raw: raw.trim(), action, category, reason: reason || null, targets, start: start.toISOString(), end: end.toISOString(), notes, understood: !!(targets.zoneRefs && targets.zoneRefs.length) || !!targets.names.length };
     }
-    if (dur && dur.weekend) {
+    if (!tr && forLen && !(dur && dur.weekend) && (!dt || /\b(now|right now|today)\b/.test(t))) {
+      // "park Range 1 for 2 hours", "park all mowers now for 3 hours" → starts now
+      const q = new Date(now); q.setSeconds(0, 0);
+      start = q; end = new Date(q.getTime() + Math.round(Number(forLen[1]) * (/^m/.test(forLen[2]) ? 1 : 60)) * 60000);
+    } else if (dur && dur.weekend) {
       const sat = addDays(startOfDay(now), (6 - now.getDay() + 7) % 7);
       start = sat; end = addDays(sat, 2);
     } else if (tr) {
@@ -440,7 +444,7 @@
       if (!dt && !dur) notes.push('No day or time given, so I assumed all day today.');
     }
     if (action === 'resume') notes.push('Resume cancels active and upcoming park orders for these mowers and puts their schedules back.');
-    return { raw: raw.trim(), action, category, reason: reason || null, targets, start: start.toISOString(), end: end.toISOString(), notes, understood: !!(dt || tr || dur || category || (targets.zoneRefs && targets.zoneRefs.length)) };
+    return { raw: raw.trim(), action, category, reason: reason || null, targets, start: start.toISOString(), end: end.toISOString(), notes, understood: !!(dt || tr || dur || forLen || category || (targets.zoneRefs && targets.zoneRefs.length)) };
   }
 
   // ---------- mowers ----------
@@ -493,6 +497,7 @@
       tz: (p.preferences && p.preferences.timezone) || cfg.tz || null,
       model: p.product && p.product.code, owner: p.owner_id, location: p.location_id,
       online: !!raw.online, lastSeen: dat.tm || (raw.status && raw.status.timestamp) || null,
+      schedPaused: cfg.sc && cfg.sc.paused != null ? Number(cfg.sc.paused) : null, schedEnabled: cfg.sc && cfg.sc.enabled != null ? !!cfg.sc.enabled : null,
       battery: bt.p, charging: !!bt.c, cycles: bt.nr, statusCode: dat.ls, errorCode: dat.le,
       bladeHrs: bladeUsed != null ? Math.round(bladeUsed) : null, bladeLifeHrs: Math.round(bladeLifeHrs),
       bladeLeftHrs: bladeUsed != null ? Math.max(0, Math.round(bladeLifeHrs - bladeUsed)) : null,
@@ -733,7 +738,89 @@
       if (r.status === 204) return null;
       const txt = await r.text(); return txt ? JSON.parse(txt) : null;
     }
-    return { get: (p) => req('GET', p), put: (p, b) => req('PUT', p, b) };
+    return { get: (p) => req('GET', p), put: (p, b) => req('PUT', p, b), post: (p, b) => req('POST', p, b || {}) };
+  }
+
+  // ---------- Mower commands over Kress's own MQTT link (what the Kress Fleet portal uses) ----------
+  // POST /users/{u}/locations/{l}/mqtt → [{ endpoint, client_id, token, signature, expiration, items: { uuid: { command_in, command_out } } }]
+  // AWS IoT custom authorizer: username "fleet?x-amz-customauthorizer-signature=<url-encoded sig>&token=<token>".
+  // Newer Kress mowers (protocol 1) take { id, uuid, tm, ...command }. Mowing-plan pause: { sc: { paused: minutes } }.
+  const MAX_PAUSE_MIN = 1440; // 24 h per command (the longest timer seen on these mowers); longer parks use the schedule
+  function mqttUsername(cfg) {
+    const sig = String(cfg.signature || ''); const enc = sig.includes('%') ? sig : encodeURIComponent(sig);
+    return `fleet?x-amz-customauthorizer-signature=${enc}&token=${cfg.token}&SDK=FleetPlus&Version=${VERSION}`;
+  }
+  const mqStr = (t) => { const b = new TextEncoder().encode(t); return [b.length >> 8, b.length & 255, ...b]; };
+  const mqLen = (n) => { const o = []; do { let d = n % 128; n = Math.floor(n / 128); if (n > 0) d |= 128; o.push(d); } while (n > 0); return o; };
+  const mqPacket = (type, flags, body) => new Uint8Array([(type << 4) | flags, ...mqLen(body.length), ...body]);
+  /** Connect, subscribe to the mower's replies, publish one command (QoS 1), and wait for the mower to report back. */
+  function mqttCommand(cfg, topics, message, opts = {}) {
+    const WS = opts.WebSocket || (typeof WebSocket !== 'undefined' ? WebSocket : null);
+    if (!WS) return Promise.reject(new Error('This browser can’t open a link to the mowers.'));
+    const waitMs = opts.waitMs || 12000;
+    return new Promise((resolve, reject) => {
+      let ws; let buf = new Uint8Array(0); let acked = false; let done = false; let timer = null;
+      const finish = (err, val) => { if (done) return; done = true; clearTimeout(timer); try { ws.send(new Uint8Array([0xe0, 0])); ws.close(); } catch (e) { /* closed */ } err ? reject(err) : resolve(val); };
+      timer = setTimeout(() => (acked ? finish(null, { acked: true, reply: null }) : finish(new Error('The mower link didn’t answer in time.'))), waitMs);
+      try { ws = new WS(`wss://${cfg.endpoint}/mqtt`, ['mqtt']); } catch (e) { return finish(e); }
+      ws.binaryType = 'arraybuffer';
+      ws.onerror = () => finish(new Error('Couldn’t open the link to the mowers.'));
+      ws.onclose = () => finish(acked ? null : new Error('The mower link closed before the command was confirmed.'), { acked, reply: null });
+      ws.onopen = () => ws.send(mqPacket(1, 0, [...mqStr('MQTT'), 4, 0x82, 0, 60, ...mqStr(cfg.client_id), ...mqStr(mqttUsername(cfg))]));
+      ws.onmessage = (ev) => {
+        const add = new Uint8Array(ev.data); const nb = new Uint8Array(buf.length + add.length); nb.set(buf); nb.set(add, buf.length); buf = nb;
+        for (;;) {
+          if (buf.length < 2) return;
+          let mult = 1; let len = 0; let i = 1; let b;
+          do { if (i >= buf.length) return; b = buf[i++]; len += (b & 127) * mult; mult *= 128; } while (b & 128);
+          if (buf.length < i + len) return;
+          const type = buf[0] >> 4; const qos = (buf[0] >> 1) & 3; const body = buf.slice(i, i + len); buf = buf.slice(i + len);
+          if (type === 2) { // CONNACK
+            if (body[1] !== 0) return finish(new Error(`Kress refused the mower link (code ${body[1]}).`));
+            ws.send(mqPacket(8, 2, [0, 1, ...mqStr(topics.command_out), 0]));
+          } else if (type === 9) { // SUBACK → send the command
+            const payload = new TextEncoder().encode(JSON.stringify(message));
+            ws.send(mqPacket(3, 2, [...mqStr(topics.command_in), 0, 2, ...payload]));
+          } else if (type === 4) { acked = true; } // PUBACK
+          else if (type === 3) { // PUBLISH from the mower
+            const tl = (body[0] << 8) | body[1]; let off = 2 + tl; if (qos) { ws.send(new Uint8Array([0x40, 2, body[off], body[off + 1]])); off += 2; }
+            let msg = null; try { msg = JSON.parse(new TextDecoder().decode(body.slice(off))); } catch (e) { /* not json */ }
+            if (msg && acked && (!opts.accept || opts.accept(msg))) return finish(null, { acked: true, reply: msg });
+          }
+        }
+      };
+    });
+  }
+  let msgSeq = 1024 + Math.floor(Math.random() * 5000);
+  /** Pause a mower's mowing plan for `minutes` (0 ends a pause). The mower counts it down and resumes on its own. */
+  async function pauseMower(api, mower, minutes, opts = {}) {
+    const cfgs = await api.post(`/users/${mower.owner}/locations/${mower.location}/mqtt`);
+    const list = Array.isArray(cfgs) ? cfgs : (cfgs && cfgs.data) || [];
+    const cfg = list.find((c) => c.items && c.items[mower.uuid]);
+    if (!cfg) throw new Error(`Kress didn’t give a link for ${mower.name}.`);
+    const mins = Math.max(0, Math.min(MAX_PAUSE_MIN, Math.round(minutes)));
+    msgSeq = msgSeq >= 65535 ? 1024 : msgSeq + 1;
+    const message = { id: msgSeq, uuid: mower.uuid, tm: new Date().toISOString().slice(0, 19) + 'Z', sc: { paused: mins } };
+    const r = await mqttCommand(cfg, cfg.items[mower.uuid], message, Object.assign({ accept: (m) => m && m.cfg && m.cfg.sc && m.cfg.sc.paused != null }, opts));
+    const echoed = r.reply && r.reply.cfg && r.reply.cfg.sc ? Number(r.reply.cfg.sc.paused) : null;
+    // The mower reports the minutes left; allow a minute or two for the round trip.
+    const confirmed = echoed != null && (mins === 0 ? echoed === 0 : echoed > 0 && Math.abs(echoed - mins) <= 3);
+    return { mower: mower.name, uuid: mower.uuid, minutes: mins, acked: r.acked, echoed, confirmed };
+  }
+  /** Can this park be done with the mowers' own timed pause (no schedule edit, nothing to restore)? */
+  function pausePlan(order, fleet, now = new Date()) {
+    if (!order || order.action !== 'park' || order.repeat) return { ok: false, why: 'Only one-off parks can use the mowers’ own pause.' };
+    if (order.targets && order.targets.zoneRefs && order.targets.zoneRefs.length) return { ok: false, why: 'Keeping mowers off certain zones needs a schedule edit.' };
+    const start = new Date(order.start); const end = new Date(order.end);
+    if (start - now > 10 * 60000) return { ok: false, why: 'It starts later, so Fleet+ edits the schedule ahead of time.' };
+    const minutes = Math.ceil((end - Math.max(now.getTime(), start.getTime())) / 60000);
+    if (minutes <= 0) return { ok: false, why: 'That window is already over.' };
+    if (minutes > MAX_PAUSE_MIN) return { ok: false, why: 'Longer than 24 hours, so Fleet+ edits the schedule.' };
+    const ms = matchMowers(order, fleet.mowers);
+    if (!ms.length) return { ok: false, why: 'No mowers match.' };
+    const off = ms.filter((m) => !m.online);
+    if (off.length) return { ok: false, why: `${off.map((m) => m.name).join(', ')} ${off.length > 1 ? 'are' : 'is'} offline, so Fleet+ edits the schedule instead.`, mowers: ms };
+    return { ok: true, minutes, mowers: ms };
   }
 
   /** Run async jobs a few at a time. */
@@ -957,6 +1044,7 @@
     const byMap = {};
     for (const o of orders) {
       if (!o.apply || o.cancelled || (o.action !== 'park' && o.action !== 'mow')) continue;
+      if (o.method === 'pause') continue; // done with the mowers' own timed pause: nothing in the schedule to edit or restore
       if (o.action === 'mow') {
         for (const win of orderWindows(o, now, horizon)) {
           for (const { mower: m, zones } of mowersForMow(o, fleet.mowers)) {
@@ -1047,6 +1135,12 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.10.0': [
+      '⏸ <b>Parks that start now use the mowers’ own pause.</b> “Park Range 1 for 2 hours for aerification”: Fleet+ tells each mower to pause its mowing plan, and the mower <b>restarts on its own</b> when the time is up. The schedule isn’t touched, so nothing needs putting back, even if every browser is closed. Offline mowers and later windows still use a schedule edit.',
+      '⏸ Mowers show <b>“plan paused, 1 h 40 min left”</b> (including pauses set in the Kress app). Cancelling a pause order or saying “resume all mowers” ends the pause right away.',
+      '🕐 “park … for 2 hours” and “now for 3 hours” now start now (they used to mean all day).',
+      '⚠ If Fleet+ can’t update itself, it now says so on screen instead of only in the toolbar pop-up.',
+    ],
     '0.9.0': [
       '☁ <b>Runner (beta)</b>: orders keep working with no browser open. A free scheduled job in <b>your own private GitHub repo</b> sends orders to Kress, puts schedules back when they end, and records stuck spots around the clock. Set it up from ⚙ Settings → Runner (about 10 minutes).',
       '🔄 With the runner on, every Fleet+ device connected to it (office computer, phone) shares the same orders.',
@@ -1085,7 +1179,7 @@
   const core = {
     VERSION, WHATS_NEW, LOOKAHEAD_DAYS, orderWindows, repeatText, nextOccurrence, parseOrder, planOrder, matchMowers, carveSchedule, occurrences, normalizeMower, fromMapSlot, fromDeviceSlot,
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
-    makeApi, loadFleet, zoneIdsFor, mowersForMow, parseZoneName, conventionName, normalizeSpoken, resolveZones, describeZone, AREA_WORDS, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
+    makeApi, pauseMower, pausePlan, mqttCommand, mqttUsername, MAX_PAUSE_MIN, loadFleet, zoneIdsFor, mowersForMow, parseZoneName, conventionName, normalizeSpoken, resolveZones, describeZone, AREA_WORDS, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
     recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;

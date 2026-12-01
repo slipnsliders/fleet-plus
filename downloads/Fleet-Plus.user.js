@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fleet+ for Kress Fleet
 // @namespace    slipnsliders.fleetplus
-// @version      0.9.0
+// @version      0.10.0
 // @description  Plain-English mowing orders for Kress Fleet: park mowers for irrigation, events, aerification; edits the map schedule and puts it back when the window ends. Updates itself.
 // @match        https://fleet.kress.com/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
 // ==/UserScript==
 (function (G) {
   'use strict';
-  const VERSION = '0.9.0';
+  const VERSION = '0.10.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -416,7 +416,11 @@
       if (!forLen) notes.push('No time given, so I set now for 2 hours. Say “for 3 hours” or “until noon” to change it.');
       return { raw: raw.trim(), action, category, reason: reason || null, targets, start: start.toISOString(), end: end.toISOString(), notes, understood: !!(targets.zoneRefs && targets.zoneRefs.length) || !!targets.names.length };
     }
-    if (dur && dur.weekend) {
+    if (!tr && forLen && !(dur && dur.weekend) && (!dt || /\b(now|right now|today)\b/.test(t))) {
+      // "park Range 1 for 2 hours", "park all mowers now for 3 hours" → starts now
+      const q = new Date(now); q.setSeconds(0, 0);
+      start = q; end = new Date(q.getTime() + Math.round(Number(forLen[1]) * (/^m/.test(forLen[2]) ? 1 : 60)) * 60000);
+    } else if (dur && dur.weekend) {
       const sat = addDays(startOfDay(now), (6 - now.getDay() + 7) % 7);
       start = sat; end = addDays(sat, 2);
     } else if (tr) {
@@ -438,7 +442,7 @@
       if (!dt && !dur) notes.push('No day or time given, so I assumed all day today.');
     }
     if (action === 'resume') notes.push('Resume cancels active and upcoming park orders for these mowers and puts their schedules back.');
-    return { raw: raw.trim(), action, category, reason: reason || null, targets, start: start.toISOString(), end: end.toISOString(), notes, understood: !!(dt || tr || dur || category || (targets.zoneRefs && targets.zoneRefs.length)) };
+    return { raw: raw.trim(), action, category, reason: reason || null, targets, start: start.toISOString(), end: end.toISOString(), notes, understood: !!(dt || tr || dur || forLen || category || (targets.zoneRefs && targets.zoneRefs.length)) };
   }
 
   // ---------- mowers ----------
@@ -491,6 +495,7 @@
       tz: (p.preferences && p.preferences.timezone) || cfg.tz || null,
       model: p.product && p.product.code, owner: p.owner_id, location: p.location_id,
       online: !!raw.online, lastSeen: dat.tm || (raw.status && raw.status.timestamp) || null,
+      schedPaused: cfg.sc && cfg.sc.paused != null ? Number(cfg.sc.paused) : null, schedEnabled: cfg.sc && cfg.sc.enabled != null ? !!cfg.sc.enabled : null,
       battery: bt.p, charging: !!bt.c, cycles: bt.nr, statusCode: dat.ls, errorCode: dat.le,
       bladeHrs: bladeUsed != null ? Math.round(bladeUsed) : null, bladeLifeHrs: Math.round(bladeLifeHrs),
       bladeLeftHrs: bladeUsed != null ? Math.max(0, Math.round(bladeLifeHrs - bladeUsed)) : null,
@@ -731,7 +736,89 @@
       if (r.status === 204) return null;
       const txt = await r.text(); return txt ? JSON.parse(txt) : null;
     }
-    return { get: (p) => req('GET', p), put: (p, b) => req('PUT', p, b) };
+    return { get: (p) => req('GET', p), put: (p, b) => req('PUT', p, b), post: (p, b) => req('POST', p, b || {}) };
+  }
+
+  // ---------- Mower commands over Kress's own MQTT link (what the Kress Fleet portal uses) ----------
+  // POST /users/{u}/locations/{l}/mqtt → [{ endpoint, client_id, token, signature, expiration, items: { uuid: { command_in, command_out } } }]
+  // AWS IoT custom authorizer: username "fleet?x-amz-customauthorizer-signature=<url-encoded sig>&token=<token>".
+  // Newer Kress mowers (protocol 1) take { id, uuid, tm, ...command }. Mowing-plan pause: { sc: { paused: minutes } }.
+  const MAX_PAUSE_MIN = 1440; // 24 h per command (the longest timer seen on these mowers); longer parks use the schedule
+  function mqttUsername(cfg) {
+    const sig = String(cfg.signature || ''); const enc = sig.includes('%') ? sig : encodeURIComponent(sig);
+    return `fleet?x-amz-customauthorizer-signature=${enc}&token=${cfg.token}&SDK=FleetPlus&Version=${VERSION}`;
+  }
+  const mqStr = (t) => { const b = new TextEncoder().encode(t); return [b.length >> 8, b.length & 255, ...b]; };
+  const mqLen = (n) => { const o = []; do { let d = n % 128; n = Math.floor(n / 128); if (n > 0) d |= 128; o.push(d); } while (n > 0); return o; };
+  const mqPacket = (type, flags, body) => new Uint8Array([(type << 4) | flags, ...mqLen(body.length), ...body]);
+  /** Connect, subscribe to the mower's replies, publish one command (QoS 1), and wait for the mower to report back. */
+  function mqttCommand(cfg, topics, message, opts = {}) {
+    const WS = opts.WebSocket || (typeof WebSocket !== 'undefined' ? WebSocket : null);
+    if (!WS) return Promise.reject(new Error('This browser can’t open a link to the mowers.'));
+    const waitMs = opts.waitMs || 12000;
+    return new Promise((resolve, reject) => {
+      let ws; let buf = new Uint8Array(0); let acked = false; let done = false; let timer = null;
+      const finish = (err, val) => { if (done) return; done = true; clearTimeout(timer); try { ws.send(new Uint8Array([0xe0, 0])); ws.close(); } catch (e) { /* closed */ } err ? reject(err) : resolve(val); };
+      timer = setTimeout(() => (acked ? finish(null, { acked: true, reply: null }) : finish(new Error('The mower link didn’t answer in time.'))), waitMs);
+      try { ws = new WS(`wss://${cfg.endpoint}/mqtt`, ['mqtt']); } catch (e) { return finish(e); }
+      ws.binaryType = 'arraybuffer';
+      ws.onerror = () => finish(new Error('Couldn’t open the link to the mowers.'));
+      ws.onclose = () => finish(acked ? null : new Error('The mower link closed before the command was confirmed.'), { acked, reply: null });
+      ws.onopen = () => ws.send(mqPacket(1, 0, [...mqStr('MQTT'), 4, 0x82, 0, 60, ...mqStr(cfg.client_id), ...mqStr(mqttUsername(cfg))]));
+      ws.onmessage = (ev) => {
+        const add = new Uint8Array(ev.data); const nb = new Uint8Array(buf.length + add.length); nb.set(buf); nb.set(add, buf.length); buf = nb;
+        for (;;) {
+          if (buf.length < 2) return;
+          let mult = 1; let len = 0; let i = 1; let b;
+          do { if (i >= buf.length) return; b = buf[i++]; len += (b & 127) * mult; mult *= 128; } while (b & 128);
+          if (buf.length < i + len) return;
+          const type = buf[0] >> 4; const qos = (buf[0] >> 1) & 3; const body = buf.slice(i, i + len); buf = buf.slice(i + len);
+          if (type === 2) { // CONNACK
+            if (body[1] !== 0) return finish(new Error(`Kress refused the mower link (code ${body[1]}).`));
+            ws.send(mqPacket(8, 2, [0, 1, ...mqStr(topics.command_out), 0]));
+          } else if (type === 9) { // SUBACK → send the command
+            const payload = new TextEncoder().encode(JSON.stringify(message));
+            ws.send(mqPacket(3, 2, [...mqStr(topics.command_in), 0, 2, ...payload]));
+          } else if (type === 4) { acked = true; } // PUBACK
+          else if (type === 3) { // PUBLISH from the mower
+            const tl = (body[0] << 8) | body[1]; let off = 2 + tl; if (qos) { ws.send(new Uint8Array([0x40, 2, body[off], body[off + 1]])); off += 2; }
+            let msg = null; try { msg = JSON.parse(new TextDecoder().decode(body.slice(off))); } catch (e) { /* not json */ }
+            if (msg && acked && (!opts.accept || opts.accept(msg))) return finish(null, { acked: true, reply: msg });
+          }
+        }
+      };
+    });
+  }
+  let msgSeq = 1024 + Math.floor(Math.random() * 5000);
+  /** Pause a mower's mowing plan for `minutes` (0 ends a pause). The mower counts it down and resumes on its own. */
+  async function pauseMower(api, mower, minutes, opts = {}) {
+    const cfgs = await api.post(`/users/${mower.owner}/locations/${mower.location}/mqtt`);
+    const list = Array.isArray(cfgs) ? cfgs : (cfgs && cfgs.data) || [];
+    const cfg = list.find((c) => c.items && c.items[mower.uuid]);
+    if (!cfg) throw new Error(`Kress didn’t give a link for ${mower.name}.`);
+    const mins = Math.max(0, Math.min(MAX_PAUSE_MIN, Math.round(minutes)));
+    msgSeq = msgSeq >= 65535 ? 1024 : msgSeq + 1;
+    const message = { id: msgSeq, uuid: mower.uuid, tm: new Date().toISOString().slice(0, 19) + 'Z', sc: { paused: mins } };
+    const r = await mqttCommand(cfg, cfg.items[mower.uuid], message, Object.assign({ accept: (m) => m && m.cfg && m.cfg.sc && m.cfg.sc.paused != null }, opts));
+    const echoed = r.reply && r.reply.cfg && r.reply.cfg.sc ? Number(r.reply.cfg.sc.paused) : null;
+    // The mower reports the minutes left; allow a minute or two for the round trip.
+    const confirmed = echoed != null && (mins === 0 ? echoed === 0 : echoed > 0 && Math.abs(echoed - mins) <= 3);
+    return { mower: mower.name, uuid: mower.uuid, minutes: mins, acked: r.acked, echoed, confirmed };
+  }
+  /** Can this park be done with the mowers' own timed pause (no schedule edit, nothing to restore)? */
+  function pausePlan(order, fleet, now = new Date()) {
+    if (!order || order.action !== 'park' || order.repeat) return { ok: false, why: 'Only one-off parks can use the mowers’ own pause.' };
+    if (order.targets && order.targets.zoneRefs && order.targets.zoneRefs.length) return { ok: false, why: 'Keeping mowers off certain zones needs a schedule edit.' };
+    const start = new Date(order.start); const end = new Date(order.end);
+    if (start - now > 10 * 60000) return { ok: false, why: 'It starts later, so Fleet+ edits the schedule ahead of time.' };
+    const minutes = Math.ceil((end - Math.max(now.getTime(), start.getTime())) / 60000);
+    if (minutes <= 0) return { ok: false, why: 'That window is already over.' };
+    if (minutes > MAX_PAUSE_MIN) return { ok: false, why: 'Longer than 24 hours, so Fleet+ edits the schedule.' };
+    const ms = matchMowers(order, fleet.mowers);
+    if (!ms.length) return { ok: false, why: 'No mowers match.' };
+    const off = ms.filter((m) => !m.online);
+    if (off.length) return { ok: false, why: `${off.map((m) => m.name).join(', ')} ${off.length > 1 ? 'are' : 'is'} offline, so Fleet+ edits the schedule instead.`, mowers: ms };
+    return { ok: true, minutes, mowers: ms };
   }
 
   /** Run async jobs a few at a time. */
@@ -955,6 +1042,7 @@
     const byMap = {};
     for (const o of orders) {
       if (!o.apply || o.cancelled || (o.action !== 'park' && o.action !== 'mow')) continue;
+      if (o.method === 'pause') continue; // done with the mowers' own timed pause: nothing in the schedule to edit or restore
       if (o.action === 'mow') {
         for (const win of orderWindows(o, now, horizon)) {
           for (const { mower: m, zones } of mowersForMow(o, fleet.mowers)) {
@@ -1045,6 +1133,12 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.10.0': [
+      '⏸ <b>Parks that start now use the mowers’ own pause.</b> “Park Range 1 for 2 hours for aerification”: Fleet+ tells each mower to pause its mowing plan, and the mower <b>restarts on its own</b> when the time is up. The schedule isn’t touched, so nothing needs putting back, even if every browser is closed. Offline mowers and later windows still use a schedule edit.',
+      '⏸ Mowers show <b>“plan paused, 1 h 40 min left”</b> (including pauses set in the Kress app). Cancelling a pause order or saying “resume all mowers” ends the pause right away.',
+      '🕐 “park … for 2 hours” and “now for 3 hours” now start now (they used to mean all day).',
+      '⚠ If Fleet+ can’t update itself, it now says so on screen instead of only in the toolbar pop-up.',
+    ],
     '0.9.0': [
       '☁ <b>Runner (beta)</b>: orders keep working with no browser open. A free scheduled job in <b>your own private GitHub repo</b> sends orders to Kress, puts schedules back when they end, and records stuck spots around the clock. Set it up from ⚙ Settings → Runner (about 10 minutes).',
       '🔄 With the runner on, every Fleet+ device connected to it (office computer, phone) shares the same orders.',
@@ -1083,7 +1177,7 @@
   const core = {
     VERSION, WHATS_NEW, LOOKAHEAD_DAYS, orderWindows, repeatText, nextOccurrence, parseOrder, planOrder, matchMowers, carveSchedule, occurrences, normalizeMower, fromMapSlot, fromDeviceSlot,
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
-    makeApi, loadFleet, zoneIdsFor, mowersForMow, parseZoneName, conventionName, normalizeSpoken, resolveZones, describeZone, AREA_WORDS, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
+    makeApi, pauseMower, pausePlan, mqttCommand, mqttUsername, MAX_PAUSE_MIN, loadFleet, zoneIdsFor, mowersForMow, parseZoneName, conventionName, normalizeSpoken, resolveZones, describeZone, AREA_WORDS, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
     recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
@@ -1155,6 +1249,7 @@
   // ---------- ☁ Fleet+ runner: a scheduled job in the user's private GitHub repo sends/restores orders with no browser open ----------
   const RUNNER_WF = 'fleet-plus-runner.yml';
   let lastPushedSig = ''; let pushingOrders = false;
+  let updProblem = null; // set by updater.js when a new version can't take effect (e.g. Fleet+ loaded from another folder)
   let runnerEngine = null; let runnerErr = null; let runnerPulledHist = 0; let runnerWait = null;
   const runnerOn = () => !!(S.runner && S.runner.on && S.runner.repo && S.runner.token);
   const runnerLinked = () => !!(S.runner && S.runner.repo && S.runner.token);
@@ -1497,6 +1592,7 @@
     let h = '';
     if (banner) h += `<div class="banner ${banner.cls}">${esc(banner.text)} <a href="#" id="dismiss" style="float:right">✕</a></div>`;
     if (loadError) h += `<div class="banner bad">${esc(loadError)}</div>`;
+    if (updProblem) h += `<div class="banner bad">⚠ Fleet+ can’t update itself: ${esc(updProblem)} <a href="https://github.com/slipnsliders/fleet-plus/blob/main/BETA.md#install" target="_blank" rel="noopener">How to fix</a></div>`;
     if (runnerOn() && runnerEngine) Object.entries(runnerEngine.maps || {}).filter(([, v]) => v.conflict).forEach(([k, v]) => {
       h += `<div class="banner bad">☁ <b>${esc(v.mapName)}</b>: ${esc(v.conflict)}<div class="row" style="margin-top:8px"><button class="btn danger sm" data-rforce="${esc(k)}">Overwrite with Fleet+ version</button><button class="btn ghost sm" data-rforget="${esc(k)}">Keep the Kress version</button></div></div>`;
     });
@@ -1557,7 +1653,7 @@
     const k = C.statusKind(m); const p = parkedBy(m); const rem = todayRemaining(m);
     return `<div class="mrow" data-mower="${esc(m.uuid)}"><span class="dot k-${k}"></span>
       <div><b>${esc(m.name)}</b><div class="muted">${esc(m.model)}</div><div>${chips(m)}</div></div>
-      <div><span class="${m.errorCode ? 'pill bad' : ''}">${esc(C.statusText(m))}</span>${p ? ` <span class="pill warn">parked</span>` : ''}<div class="muted">${ago(m.lastSeen)}</div></div>
+      <div><span class="${m.errorCode ? 'pill bad' : ''}">${esc(C.statusText(m))}</span>${p ? ` <span class="pill warn">parked</span>` : ''}${m.schedPaused > 0 ? ` <span class="pill warn" title="The mower’s own pause: it restarts by itself">⏸ ${fmtMins(m.schedPaused)}</span>` : ''}<div class="muted">${ago(m.lastSeen)}</div></div>
       <div class="hide-p">${battBar(m)}<div class="muted">${m.battery != null ? m.battery + '%' : ''}</div></div>
       <div class="muted hide-p">${rem ? 'Today: ' + esc(rem) : 'Nothing left today'}</div></div>`;
   }
@@ -1572,7 +1668,7 @@
     const slots = m.slots.filter((s) => s.enabled);
     return `<div class="drawer"><div class="row"><span class="dot k-${C.statusKind(m)}"></span><b style="font-size:18px">${esc(m.name)}</b><button class="btn ghost sm" style="margin-left:auto" id="closeDrawer">Close</button></div>
       <div class="muted">${esc(m.model)} · ${esc(m.serial)}${map ? ' · ' + esc(map.name) : ''}</div>
-      <div style="margin:10px 0"><span class="pill ${m.errorCode ? 'bad' : m.online ? 'ok' : ''}">${esc(C.statusText(m))}</span> <span class="muted">reported ${ago(m.lastSeen)}${m.gps && map ? ' · ' + esc(C.placeName(map, m.gps) || '') : ''}</span></div>
+      <div style="margin:10px 0"><span class="pill ${m.errorCode ? 'bad' : m.online ? 'ok' : ''}">${esc(C.statusText(m))}</span>${m.schedPaused > 0 ? ` <span class="pill warn">⏸ plan paused, ${fmtMins(m.schedPaused)} left</span>` : ''} <span class="muted">reported ${ago(m.lastSeen)}${m.gps && map ? ' · ' + esc(C.placeName(map, m.gps) || '') : ''}</span></div>
       <div class="kv"><div>Battery<b>${m.battery != null ? m.battery + '%' : '—'}</b>${m.charging ? 'charging' : ''}</div><div>Blade left<b>${m.bladeLeftHrs != null ? m.bladeLeftHrs + ' h' : '—'}</b>${m.bladePctLeft != null ? m.bladePctLeft + '% of ' + m.bladeLifeHrs + ' h' : ''}</div>
         <div>Work hours<b>${m.workHrs != null ? m.workHrs.toLocaleString() : '—'}</b></div><div>Charge cycles<b>${m.cycles != null ? m.cycles : '—'}</b></div>
         <div>Distance<b>${m.distanceKm != null ? m.distanceKm.toLocaleString() + ' km' : '—'}</b></div><div>Firmware<b style="font-size:12px">${esc(m.fw || '—')}</b></div></div>
@@ -2085,6 +2181,47 @@
       <div class="muted" style="margin-top:8px">${runnerOn() ? 'This device plans and previews; the runner sends to Kress (within a minute or two after you confirm, and every 30 minutes otherwise). Orders are shared with every Fleet+ device connected to this runner.' : 'Until you let the runner send orders, this device keeps sending them as before.'}</div></div>`;
   }
 
+  // ---------- Mowers' own timed pause: parks that start now need no schedule edit and nothing to restore ----------
+  const fmtMins = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}` : `${m} min`);
+  function offerPause(o, next) {
+    const pp = C.pausePlan(o, fleet, new Date());
+    if (!pp.ok) return false;
+    modal = { title: '⏸ Pause the mowers?', html: `<p style="margin-top:0"><b>${esc(C.orderSummary(o))}</b></p>
+      <p>Fleet+ can use the mowers’ <b>own pause</b>: ${pp.mowers.length} mower${pp.mowers.length > 1 ? 's' : ''} (${esc(pp.mowers.map((m) => m.name).join(', '))}) skip their mowing plan for <b>${fmtMins(pp.minutes)}</b> and <b>restart on their own</b> at ${esc(C.fmtTime(new Date(o.end)))}. The schedule isn’t touched, so there’s nothing to put back, even if every browser is closed.</p>
+      <div class="row"><button class="btn" id="pauseGo">⏸ Pause ${pp.mowers.length > 1 ? 'mowers' : 'mower'}</button><button class="btn ghost" id="pauseSched">Edit the schedule instead</button></div>
+      <div class="muted" style="margin-top:8px">Pausing stops new runs from the schedule. A mower that’s out mowing right now finishes its trip or is sent home with the Home button.</div>`, pause: { o, next, pp } };
+    render(); return true;
+  }
+  async function sendPauses(mowers, minutes) {
+    const out = [];
+    for (const m of mowers) { try { out.push(await C.pauseMower(api, m, minutes)); } catch (e) { out.push({ mower: m.name, uuid: m.uuid, minutes, acked: false, error: e.message }); } }
+    return out;
+  }
+  async function doPause() {
+    const { o, next, pp } = modal.pause; modal = null; busy = true; render();
+    const res = await sendPauses(pp.mowers, pp.minutes);
+    const failed = res.filter((r) => !r.acked);
+    if (failed.length) {
+      // all-or-nothing: undo the ones that took, then fall back to editing the schedule
+      await sendPauses(pp.mowers.filter((m) => res.find((r) => r.uuid === m.uuid && r.acked)), 0);
+      busy = false; banner = { cls: 'warn', text: `Couldn’t reach ${failed.map((r) => r.mower).join(', ')} (${failed[0].error || 'no answer'}). Using a schedule edit instead.` };
+      return preview(next, { title: 'Send to mowers?', subtitle: `${C.orderSummary(o)}. Fleet+ edits these map schedules now and restores them after ${C.fmtTime(new Date(o.end))}.`, okLabel: 'Confirm & send', done: 'Order sent. Schedules will be restored when it ends.' });
+    }
+    const ord = next.orders.find((x) => x.id === o.id); ord.method = 'pause';
+    ord.pauses = Object.fromEntries(res.map((r) => [r.uuid, { name: r.mower, minutes: r.minutes, confirmed: r.confirmed, echoed: r.echoed, at: new Date().toISOString() }]));
+    S = next; await persist(); draft = null; busy = false;
+    const unconf = res.filter((r) => !r.confirmed);
+    banner = { cls: unconf.length ? 'warn' : 'ok', text: `⏸ Paused ${res.map((r) => r.mower).join(', ')} for ${fmtMins(pp.minutes)}. They restart on their own at ${C.fmtTime(new Date(o.end))}.${unconf.length ? ` Kress took the command, but ${unconf.map((r) => r.mower).join(', ')} hasn’t confirmed yet; check it on Overview in a minute.` : ''}` };
+    logEvent(`Paused ${res.map((r) => r.mower).join(', ')} for ${fmtMins(pp.minutes)} (mowers’ own pause)${o.reason ? ' · ' + o.reason : ''}`);
+    if (runnerOn()) { try { await pushOrders('pause order', { dispatch: false }); } catch (e) { S.runner.unsent = true; } }
+    try { fleet = applyLabels(await C.loadFleet(api)); } catch (e) { /* keep */ }
+    render();
+  }
+  async function endPauses(o) {
+    const ms = Object.keys(o.pauses || {}).map((u) => mowerByUuid(u)).filter(Boolean);
+    const res = await sendPauses(ms, 0); return res.filter((r) => !r.acked).map((r) => r.mower);
+  }
+
   // ---------- kit tools: ✨ What's new · 🩺 Health check · 💾 Back up / restore ----------
   function maybeWhatsNew() {
     if (S.seenVersion === VERSION || modal) return;
@@ -2358,6 +2495,8 @@
       if (o.action === 'resume') {
         const hit = next.orders.filter((x) => x.action === 'park' && ['active', 'upcoming'].includes(C.orderStatus(x)) && (o.targets.all || x.targets.all || x.targets.names.some((n) => o.targets.names.includes(n)) || x.targets.models.some((n) => o.targets.models.includes(n))));
         hit.forEach((x) => { x.cancelled = new Date().toISOString(); });
+        const pausedHits = hit.filter((x) => x.method === 'pause'); for (const x of pausedHits) await endPauses(x);
+        if (pausedHits.length && !hit.some((x) => x.apply && x.method !== 'pause')) { o.apply = false; o.end = new Date().toISOString(); next.orders.push(o); S = next; await persist(); draft = null; banner = { cls: 'ok', text: `Ended the pause on ${pausedHits.length} order(s). The mowers are back on their schedule.` }; render(); return; }
         o.apply = false; o.end = new Date().toISOString(); next.orders.push(o);
         if (canApply() && hit.some((x) => x.apply)) return preview(next, { title: `Resume: cancel ${hit.length} order(s) and restore schedules`, subtitle: 'These maps go back to the schedule they had before Fleet+ edited them.', okLabel: 'Restore schedules', done: 'Schedules restored.' });
         S = next; await persist(); draft = null; banner = { cls: 'ok', text: hit.length ? `Cancelled ${hit.length} order(s).` : 'Nothing was parked.' }; render(); return;
@@ -2365,6 +2504,7 @@
       if (new Date(o.end) <= new Date(o.start)) { toast('End must be after start'); return; }
       if (new Date(o.end) - new Date(o.start) > C.LOOKAHEAD_DAYS * DAY) o.apply = false;
       next.orders.push(o);
+      if (o.apply && canApply() && o.action === 'park' && offerPause(o, next)) return;
       if (o.apply && canApply()) {
         const later = new Date(o.start) - Date.now() > C.LOOKAHEAD_DAYS * DAY ? `This starts more than ${C.LOOKAHEAD_DAYS} days out, so nothing changes yet. Fleet+ sends it when the window is within ${C.LOOKAHEAD_DAYS} days.` : null;
         return preview(next, { title: 'Send to mowers?', subtitle: o.repeat ? `${C.orderSummary(o)}. Fleet+ edits the schedule before each window and puts it back after each one, until you cancel.` : `${C.orderSummary(o)}. Fleet+ edits these map schedules now and restores them after ${C.fmtTime(new Date(o.end))} ${new Date(o.end).toLocaleDateString()}.`, okLabel: 'Confirm & send', done: 'Order sent. Schedules will be restored when it ends.', later });
@@ -2378,6 +2518,11 @@
     on('[data-cancel]', 'click', async (el) => {
       const next = JSON.parse(JSON.stringify(S)); const o = next.orders.find((x) => x.id === el.dataset.cancel); if (!o) return;
       o.cancelled = new Date().toISOString();
+      if (o.method === 'pause') {
+        busy = true; render(); const bad = await endPauses(o); S = next; await persist(); busy = false;
+        banner = bad.length ? { cls: 'warn', text: `Order cancelled, but ${bad.join(', ')} didn’t answer. ${bad.length > 1 ? 'They' : 'It'} will restart on ${bad.length > 1 ? 'their' : 'its'} own when the pause runs out.` } : { cls: 'ok', text: 'Order cancelled. The mowers are back on their schedule.' };
+        logEvent('Ended mowers’ pause: ' + C.orderSummary(o)); render(); return;
+      }
       if (o.apply && canApply()) return preview(next, { title: 'Cancel order and restore schedules?', subtitle: C.orderSummary(o), okLabel: 'Cancel & restore', done: 'Order cancelled.' });
       S = next; await persist(); render();
     });
@@ -2418,12 +2563,15 @@
     });
     on('[data-rforce]', 'click', async (el) => { if (!confirm('Overwrite the schedule someone changed in the Kress app with the Fleet+ version?')) return; S.runner.force = ((S.runner.force || []).filter((f) => f.key !== el.dataset.rforce)).concat({ key: el.dataset.rforce, at: new Date().toISOString() }); try { await pushOrders('overwrite after conflict'); } catch (e) { banner = { cls: 'bad', text: '☁ ' + e.message }; } await persist(); render(); });
     on('[data-rforget]', 'click', async (el) => { S.runner.force = ((S.runner.force || []).filter((f) => f.key !== el.dataset.rforget)).concat({ key: el.dataset.rforget, at: new Date().toISOString(), forget: true }); try { await pushOrders('keep Kress version after conflict'); } catch (e) { banner = { cls: 'bad', text: '☁ ' + e.message }; } logEvent('Kept Kress schedule after conflict (runner)'); await persist(); render(); });
+    on('#pauseGo', 'click', () => doPause());
+    on('#pauseSched', 'click', () => { const { o, next } = modal.pause; modal = null; preview(next, { title: 'Send to mowers?', subtitle: `${C.orderSummary(o)}. Fleet+ edits these map schedules now and restores them after ${C.fmtTime(new Date(o.end))} ${new Date(o.end).toLocaleDateString()}.`, okLabel: 'Confirm & send', done: 'Order sent. Schedules will be restored when it ends.' }); });
     on('[data-forget]', 'click', async (el) => { delete S.maps[el.dataset.forget]; mapsDirty = true; logEvent('Kept Kress schedule after conflict; Fleet+ will not restore that map'); await persist(); render(); });
     on('#author', 'change', (el) => { S.author = el.value.trim(); persist(); });
     on('#export', 'click', () => copy(S.orders.filter((o) => !o.cancelled).sort((a, b) => new Date(a.start) - new Date(b.start)).map(C.orderSummary).join('\n')));
     on('#exportjson', 'click', () => copy(JSON.stringify(S, null, 2)));
   }
 
+  if (hasChrome) { try { chrome.storage.local.get(['fpUpdProblem'], (v) => { if (v && v.fpUpdProblem) { updProblem = v.fpUpdProblem; render(); } }); } catch (e) { /* not the extension */ } }
   window.__fleetPlus = { toggle, refresh, version: VERSION };
   render();
   rawLoad().then((s) => {

@@ -1,5 +1,13 @@
 # Fleet+ release notes
 
+## 0.10.0 — 2026-12-01 (beta): the mowers' own pause
+- **⏸ Parks that start now use the mowers' own pause** instead of editing the schedule. Kress mowers have a built-in "pause mowing plan for N minutes" (`sc.paused`). Fleet+ sends it over the same MQTT link the Kress Fleet portal uses (AWS IoT, per-mower command topic). The mower counts it down and **restarts on its own**, so nothing needs restoring and no browser has to stay open. Up to 24 h per order.
+- The pause is offered first for any one-off park that starts within 10 minutes, when every target mower is online. Fleet+ checks that each mower reports the pause back. If any mower can't be reached, it undoes the pauses that took and falls back to a schedule edit. Later windows, repeats, zone keep-offs and offline mowers still use the schedule edit.
+- Mowers show **⏸ plan paused, N left**, including pauses set in the Kress app. Cancelling a pause order, or "resume all mowers", sends pause 0.
+- "park … for 2 hours" / "now for 3 hours" / "for 90 minutes" now start now (they used to mean all day).
+- If the updater can't install a new version (e.g. Fleet+ loaded from a folder other than Downloads/Fleet-Plus), Fleet+ shows a red banner on screen, not only in the toolbar pop-up.
+- **Background checks need no reload:** confirmed that Kress Fleet keeps the login alive on its own servers, so the extension's 10-minute background check keeps working while Chrome runs, with no Kress tab open.
+
 ## 0.9.0 — 2026-12-01 (beta): the runner
 - **☁ Runner:** a free scheduled job in your own private GitHub repo. It sends due orders to Kress, restores schedules when orders end or are cancelled, and records stuck spots around the clock, so nothing depends on a browser being open. Every 30 minutes, plus right away when you confirm or cancel an order. Setup: [RUNNER.md](RUNNER.md).
 - **⚙ Settings → ☁ Runner:** connect with a repo + fine-grained token (kept on the device only, never in backups or reports), 🔑 sign-in check, 🧪 dry run, ▶ run now, ⏸ pause, and a hand-over that passes any schedules this device already changed to the runner.

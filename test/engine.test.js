@@ -367,3 +367,63 @@ console.log('midnight ok');
   assert.deepEqual(C.mowersForMow(o, ms).map((r) => r.mower.name), ['Hole 5']);
   console.log('same-hole mower ok');
 })();
+
+// ---- mowers' own timed pause: plan rules + MQTT command round trip against a fake broker
+(async () => {
+  const now = new Date(2026, 11, 1, 9, 0);
+  const M = (name, online = true) => ({ uuid: 'u-' + name, name, model: 'KR172', owner: 70941, location: 11, online, map: 'F', slots: [], zones: [] });
+  const fleet = { mowers: [M('Hole 5'), M('Hole 7')], maps: {} };
+  let o = C.parseOrder('park all mowers now until 1pm for aerification', now, { names: ['Hole 5', 'Hole 7'] });
+  let pp = C.pausePlan(o, fleet, now); assert.ok(pp.ok, pp.why); assert.equal(pp.minutes, 240); assert.equal(pp.mowers.length, 2);
+  assert.equal(C.pausePlan(C.parseOrder('park all mowers tomorrow 3-6am', now, { names: [] }), fleet, now).ok, false, 'later windows use the schedule');
+  assert.equal(C.pausePlan(C.parseOrder('park all mowers every tuesday 5-7am', now, { names: [] }), fleet, now).ok, false, 'repeats use the schedule');
+  const fleetOff = { mowers: [M('Hole 5'), M('Hole 7', false)], maps: {} };
+  pp = C.pausePlan(o, fleetOff, now); assert.equal(pp.ok, false); assert.match(pp.why, /Hole 7 is offline/);
+  // pause orders are not carved into schedules
+  const po = Object.assign({}, o, { apply: true, method: 'pause', id: 'p1' });
+  assert.deepEqual(C.desiredWindows([po], { mowers: fleet.mowers, maps: {} }, now), {});
+  assert.match(C.mqttUsername({ signature: 'ab+c/d=', token: 'tok.en' }), /^fleet\?x-amz-customauthorizer-signature=ab%2Bc%2Fd%3D&token=tok\.en&SDK=FleetPlus/);
+
+  // fake AWS IoT broker over a fake WebSocket: checks CONNECT username, SUBSCRIBE, PUBLISH QoS1, replies with state
+  const sent = [];
+  class FakeWS {
+    constructor(url, proto) { this.url = url; this.proto = proto; setTimeout(() => this.onopen && this.onopen(), 1); }
+    send(bytes) {
+      const b = new Uint8Array(bytes); const type = b[0] >> 4; sent.push(type);
+      let i = 1; let len = 0; let mult = 1; let x; do { x = b[i++]; len += (x & 127) * mult; mult *= 128; } while (x & 128);
+      const body = b.slice(i, i + len); const str = (off) => { const l = (body[off] << 8) | body[off + 1]; return [new TextDecoder().decode(body.slice(off + 2, off + 2 + l)), off + 2 + l]; };
+      const reply = (arr) => setTimeout(() => this.onmessage({ data: new Uint8Array(arr).buffer }), 1);
+      if (type === 1) { let off = 10; const [cid, o2] = str(off); const [user] = str(o2); this.cid = cid; this.user = user; reply([0x20, 2, 0, user.startsWith('fleet?x-amz-customauthorizer-signature=') ? 0 : 5]); }
+      else if (type === 8) { const [topic] = str(2); this.sub = topic; reply([0x90, 3, body[0], body[1], 0]); }
+      else if (type === 3) {
+        const [topic, off] = str(0); const pid = [body[off], body[off + 1]]; this.pubTopic = topic; this.msg = JSON.parse(new TextDecoder().decode(body.slice(off + 2)));
+        reply([0x40, 2, ...pid]);
+        const state = new TextEncoder().encode(JSON.stringify({ cfg: { sc: { enabled: 1, paused: this.msg.sc.paused - 1 } }, dat: { ls: 1 } }));
+        const t = new TextEncoder().encode(this.sub); const bodyOut = [t.length >> 8, t.length & 255, ...t, ...state];
+        const lenB = []; let n = bodyOut.length; do { let d = n % 128; n = Math.floor(n / 128); if (n > 0) d |= 128; lenB.push(d); } while (n > 0);
+        setTimeout(() => this.onmessage({ data: new Uint8Array([0x30, ...lenB, ...bodyOut]).buffer }), 5);
+      }
+    }
+    close() { this.closed = true; }
+  }
+  let lastWS = null; class WS2 extends FakeWS { constructor(...a) { super(...a); lastWS = this; } }
+  const api = { post: async (p) => { assert.equal(p, '/users/70941/locations/11/mqtt'); return { data: [{ endpoint: 'iot.example.test', client_id: 'cid-1', token: 'tok', signature: 's+g', items: { 'u-Hole 5': { command_in: 'KR/MW/KR172/u-Hole 5/v1/commandIn', command_out: 'KR/MW/KR172/u-Hole 5/v1/commandOut' } } }] }; } };
+  const r = await C.pauseMower(api, M('Hole 5'), 240, { WebSocket: WS2 });
+  assert.equal(lastWS.url, 'wss://iot.example.test/mqtt'); assert.deepEqual(lastWS.proto, ['mqtt']);
+  assert.equal(lastWS.cid, 'cid-1'); assert.equal(lastWS.sub, 'KR/MW/KR172/u-Hole 5/v1/commandOut'); assert.equal(lastWS.pubTopic, 'KR/MW/KR172/u-Hole 5/v1/commandIn');
+  assert.equal(lastWS.msg.uuid, 'u-Hole 5'); assert.deepEqual(lastWS.msg.sc, { paused: 240 }); assert.match(lastWS.msg.tm, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.equal(r.acked, true); assert.equal(r.echoed, 239); assert.equal(r.confirmed, true);
+  await assert.rejects(C.pauseMower(api, M('Hole 9'), 60, { WebSocket: WS2 }), /didn’t give a link/);
+  console.log('mower pause ok');
+})().catch((e) => { console.error(e); process.exit(1); });
+
+// ---- "for N hours" with no time starts now (parks too)
+(() => {
+  const now = new Date(2026, 11, 1, 7, 20);
+  let o = C.parseOrder('park all mowers now for 3 hours', now, { names: [] });
+  assert.ok(o.understood); assert.equal(new Date(o.start).getTime(), now.getTime()); assert.equal((new Date(o.end) - new Date(o.start)) / 60000, 180);
+  o = C.parseOrder('park Range 1 for 90 minutes for topdressing', now, { names: ['Range 1'] });
+  assert.equal((new Date(o.end) - new Date(o.start)) / 60000, 90); assert.deepEqual(o.targets.names, ['Range 1']);
+  assert.ok(C.pausePlan(o, { mowers: [{ uuid: 'r1', name: 'Range 1', online: true, owner: 1, location: 2 }] }, now).ok);
+  console.log('park for N hours ok');
+})();

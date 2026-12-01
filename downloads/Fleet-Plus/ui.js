@@ -66,6 +66,7 @@
   // ---------- ☁ Fleet+ runner: a scheduled job in the user's private GitHub repo sends/restores orders with no browser open ----------
   const RUNNER_WF = 'fleet-plus-runner.yml';
   let lastPushedSig = ''; let pushingOrders = false;
+  let updProblem = null; // set by updater.js when a new version can't take effect (e.g. Fleet+ loaded from another folder)
   let runnerEngine = null; let runnerErr = null; let runnerPulledHist = 0; let runnerWait = null;
   const runnerOn = () => !!(S.runner && S.runner.on && S.runner.repo && S.runner.token);
   const runnerLinked = () => !!(S.runner && S.runner.repo && S.runner.token);
@@ -408,6 +409,7 @@
     let h = '';
     if (banner) h += `<div class="banner ${banner.cls}">${esc(banner.text)} <a href="#" id="dismiss" style="float:right">✕</a></div>`;
     if (loadError) h += `<div class="banner bad">${esc(loadError)}</div>`;
+    if (updProblem) h += `<div class="banner bad">⚠ Fleet+ can’t update itself: ${esc(updProblem)} <a href="https://github.com/slipnsliders/fleet-plus/blob/main/BETA.md#install" target="_blank" rel="noopener">How to fix</a></div>`;
     if (runnerOn() && runnerEngine) Object.entries(runnerEngine.maps || {}).filter(([, v]) => v.conflict).forEach(([k, v]) => {
       h += `<div class="banner bad">☁ <b>${esc(v.mapName)}</b>: ${esc(v.conflict)}<div class="row" style="margin-top:8px"><button class="btn danger sm" data-rforce="${esc(k)}">Overwrite with Fleet+ version</button><button class="btn ghost sm" data-rforget="${esc(k)}">Keep the Kress version</button></div></div>`;
     });
@@ -468,7 +470,7 @@
     const k = C.statusKind(m); const p = parkedBy(m); const rem = todayRemaining(m);
     return `<div class="mrow" data-mower="${esc(m.uuid)}"><span class="dot k-${k}"></span>
       <div><b>${esc(m.name)}</b><div class="muted">${esc(m.model)}</div><div>${chips(m)}</div></div>
-      <div><span class="${m.errorCode ? 'pill bad' : ''}">${esc(C.statusText(m))}</span>${p ? ` <span class="pill warn">parked</span>` : ''}<div class="muted">${ago(m.lastSeen)}</div></div>
+      <div><span class="${m.errorCode ? 'pill bad' : ''}">${esc(C.statusText(m))}</span>${p ? ` <span class="pill warn">parked</span>` : ''}${m.schedPaused > 0 ? ` <span class="pill warn" title="The mower’s own pause: it restarts by itself">⏸ ${fmtMins(m.schedPaused)}</span>` : ''}<div class="muted">${ago(m.lastSeen)}</div></div>
       <div class="hide-p">${battBar(m)}<div class="muted">${m.battery != null ? m.battery + '%' : ''}</div></div>
       <div class="muted hide-p">${rem ? 'Today: ' + esc(rem) : 'Nothing left today'}</div></div>`;
   }
@@ -483,7 +485,7 @@
     const slots = m.slots.filter((s) => s.enabled);
     return `<div class="drawer"><div class="row"><span class="dot k-${C.statusKind(m)}"></span><b style="font-size:18px">${esc(m.name)}</b><button class="btn ghost sm" style="margin-left:auto" id="closeDrawer">Close</button></div>
       <div class="muted">${esc(m.model)} · ${esc(m.serial)}${map ? ' · ' + esc(map.name) : ''}</div>
-      <div style="margin:10px 0"><span class="pill ${m.errorCode ? 'bad' : m.online ? 'ok' : ''}">${esc(C.statusText(m))}</span> <span class="muted">reported ${ago(m.lastSeen)}${m.gps && map ? ' · ' + esc(C.placeName(map, m.gps) || '') : ''}</span></div>
+      <div style="margin:10px 0"><span class="pill ${m.errorCode ? 'bad' : m.online ? 'ok' : ''}">${esc(C.statusText(m))}</span>${m.schedPaused > 0 ? ` <span class="pill warn">⏸ plan paused, ${fmtMins(m.schedPaused)} left</span>` : ''} <span class="muted">reported ${ago(m.lastSeen)}${m.gps && map ? ' · ' + esc(C.placeName(map, m.gps) || '') : ''}</span></div>
       <div class="kv"><div>Battery<b>${m.battery != null ? m.battery + '%' : '—'}</b>${m.charging ? 'charging' : ''}</div><div>Blade left<b>${m.bladeLeftHrs != null ? m.bladeLeftHrs + ' h' : '—'}</b>${m.bladePctLeft != null ? m.bladePctLeft + '% of ' + m.bladeLifeHrs + ' h' : ''}</div>
         <div>Work hours<b>${m.workHrs != null ? m.workHrs.toLocaleString() : '—'}</b></div><div>Charge cycles<b>${m.cycles != null ? m.cycles : '—'}</b></div>
         <div>Distance<b>${m.distanceKm != null ? m.distanceKm.toLocaleString() + ' km' : '—'}</b></div><div>Firmware<b style="font-size:12px">${esc(m.fw || '—')}</b></div></div>
@@ -996,6 +998,47 @@
       <div class="muted" style="margin-top:8px">${runnerOn() ? 'This device plans and previews; the runner sends to Kress (within a minute or two after you confirm, and every 30 minutes otherwise). Orders are shared with every Fleet+ device connected to this runner.' : 'Until you let the runner send orders, this device keeps sending them as before.'}</div></div>`;
   }
 
+  // ---------- Mowers' own timed pause: parks that start now need no schedule edit and nothing to restore ----------
+  const fmtMins = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}` : `${m} min`);
+  function offerPause(o, next) {
+    const pp = C.pausePlan(o, fleet, new Date());
+    if (!pp.ok) return false;
+    modal = { title: '⏸ Pause the mowers?', html: `<p style="margin-top:0"><b>${esc(C.orderSummary(o))}</b></p>
+      <p>Fleet+ can use the mowers’ <b>own pause</b>: ${pp.mowers.length} mower${pp.mowers.length > 1 ? 's' : ''} (${esc(pp.mowers.map((m) => m.name).join(', '))}) skip their mowing plan for <b>${fmtMins(pp.minutes)}</b> and <b>restart on their own</b> at ${esc(C.fmtTime(new Date(o.end)))}. The schedule isn’t touched, so there’s nothing to put back, even if every browser is closed.</p>
+      <div class="row"><button class="btn" id="pauseGo">⏸ Pause ${pp.mowers.length > 1 ? 'mowers' : 'mower'}</button><button class="btn ghost" id="pauseSched">Edit the schedule instead</button></div>
+      <div class="muted" style="margin-top:8px">Pausing stops new runs from the schedule. A mower that’s out mowing right now finishes its trip or is sent home with the Home button.</div>`, pause: { o, next, pp } };
+    render(); return true;
+  }
+  async function sendPauses(mowers, minutes) {
+    const out = [];
+    for (const m of mowers) { try { out.push(await C.pauseMower(api, m, minutes)); } catch (e) { out.push({ mower: m.name, uuid: m.uuid, minutes, acked: false, error: e.message }); } }
+    return out;
+  }
+  async function doPause() {
+    const { o, next, pp } = modal.pause; modal = null; busy = true; render();
+    const res = await sendPauses(pp.mowers, pp.minutes);
+    const failed = res.filter((r) => !r.acked);
+    if (failed.length) {
+      // all-or-nothing: undo the ones that took, then fall back to editing the schedule
+      await sendPauses(pp.mowers.filter((m) => res.find((r) => r.uuid === m.uuid && r.acked)), 0);
+      busy = false; banner = { cls: 'warn', text: `Couldn’t reach ${failed.map((r) => r.mower).join(', ')} (${failed[0].error || 'no answer'}). Using a schedule edit instead.` };
+      return preview(next, { title: 'Send to mowers?', subtitle: `${C.orderSummary(o)}. Fleet+ edits these map schedules now and restores them after ${C.fmtTime(new Date(o.end))}.`, okLabel: 'Confirm & send', done: 'Order sent. Schedules will be restored when it ends.' });
+    }
+    const ord = next.orders.find((x) => x.id === o.id); ord.method = 'pause';
+    ord.pauses = Object.fromEntries(res.map((r) => [r.uuid, { name: r.mower, minutes: r.minutes, confirmed: r.confirmed, echoed: r.echoed, at: new Date().toISOString() }]));
+    S = next; await persist(); draft = null; busy = false;
+    const unconf = res.filter((r) => !r.confirmed);
+    banner = { cls: unconf.length ? 'warn' : 'ok', text: `⏸ Paused ${res.map((r) => r.mower).join(', ')} for ${fmtMins(pp.minutes)}. They restart on their own at ${C.fmtTime(new Date(o.end))}.${unconf.length ? ` Kress took the command, but ${unconf.map((r) => r.mower).join(', ')} hasn’t confirmed yet; check it on Overview in a minute.` : ''}` };
+    logEvent(`Paused ${res.map((r) => r.mower).join(', ')} for ${fmtMins(pp.minutes)} (mowers’ own pause)${o.reason ? ' · ' + o.reason : ''}`);
+    if (runnerOn()) { try { await pushOrders('pause order', { dispatch: false }); } catch (e) { S.runner.unsent = true; } }
+    try { fleet = applyLabels(await C.loadFleet(api)); } catch (e) { /* keep */ }
+    render();
+  }
+  async function endPauses(o) {
+    const ms = Object.keys(o.pauses || {}).map((u) => mowerByUuid(u)).filter(Boolean);
+    const res = await sendPauses(ms, 0); return res.filter((r) => !r.acked).map((r) => r.mower);
+  }
+
   // ---------- kit tools: ✨ What's new · 🩺 Health check · 💾 Back up / restore ----------
   function maybeWhatsNew() {
     if (S.seenVersion === VERSION || modal) return;
@@ -1269,6 +1312,8 @@
       if (o.action === 'resume') {
         const hit = next.orders.filter((x) => x.action === 'park' && ['active', 'upcoming'].includes(C.orderStatus(x)) && (o.targets.all || x.targets.all || x.targets.names.some((n) => o.targets.names.includes(n)) || x.targets.models.some((n) => o.targets.models.includes(n))));
         hit.forEach((x) => { x.cancelled = new Date().toISOString(); });
+        const pausedHits = hit.filter((x) => x.method === 'pause'); for (const x of pausedHits) await endPauses(x);
+        if (pausedHits.length && !hit.some((x) => x.apply && x.method !== 'pause')) { o.apply = false; o.end = new Date().toISOString(); next.orders.push(o); S = next; await persist(); draft = null; banner = { cls: 'ok', text: `Ended the pause on ${pausedHits.length} order(s). The mowers are back on their schedule.` }; render(); return; }
         o.apply = false; o.end = new Date().toISOString(); next.orders.push(o);
         if (canApply() && hit.some((x) => x.apply)) return preview(next, { title: `Resume: cancel ${hit.length} order(s) and restore schedules`, subtitle: 'These maps go back to the schedule they had before Fleet+ edited them.', okLabel: 'Restore schedules', done: 'Schedules restored.' });
         S = next; await persist(); draft = null; banner = { cls: 'ok', text: hit.length ? `Cancelled ${hit.length} order(s).` : 'Nothing was parked.' }; render(); return;
@@ -1276,6 +1321,7 @@
       if (new Date(o.end) <= new Date(o.start)) { toast('End must be after start'); return; }
       if (new Date(o.end) - new Date(o.start) > C.LOOKAHEAD_DAYS * DAY) o.apply = false;
       next.orders.push(o);
+      if (o.apply && canApply() && o.action === 'park' && offerPause(o, next)) return;
       if (o.apply && canApply()) {
         const later = new Date(o.start) - Date.now() > C.LOOKAHEAD_DAYS * DAY ? `This starts more than ${C.LOOKAHEAD_DAYS} days out, so nothing changes yet. Fleet+ sends it when the window is within ${C.LOOKAHEAD_DAYS} days.` : null;
         return preview(next, { title: 'Send to mowers?', subtitle: o.repeat ? `${C.orderSummary(o)}. Fleet+ edits the schedule before each window and puts it back after each one, until you cancel.` : `${C.orderSummary(o)}. Fleet+ edits these map schedules now and restores them after ${C.fmtTime(new Date(o.end))} ${new Date(o.end).toLocaleDateString()}.`, okLabel: 'Confirm & send', done: 'Order sent. Schedules will be restored when it ends.', later });
@@ -1289,6 +1335,11 @@
     on('[data-cancel]', 'click', async (el) => {
       const next = JSON.parse(JSON.stringify(S)); const o = next.orders.find((x) => x.id === el.dataset.cancel); if (!o) return;
       o.cancelled = new Date().toISOString();
+      if (o.method === 'pause') {
+        busy = true; render(); const bad = await endPauses(o); S = next; await persist(); busy = false;
+        banner = bad.length ? { cls: 'warn', text: `Order cancelled, but ${bad.join(', ')} didn’t answer. ${bad.length > 1 ? 'They' : 'It'} will restart on ${bad.length > 1 ? 'their' : 'its'} own when the pause runs out.` } : { cls: 'ok', text: 'Order cancelled. The mowers are back on their schedule.' };
+        logEvent('Ended mowers’ pause: ' + C.orderSummary(o)); render(); return;
+      }
       if (o.apply && canApply()) return preview(next, { title: 'Cancel order and restore schedules?', subtitle: C.orderSummary(o), okLabel: 'Cancel & restore', done: 'Order cancelled.' });
       S = next; await persist(); render();
     });
@@ -1329,12 +1380,15 @@
     });
     on('[data-rforce]', 'click', async (el) => { if (!confirm('Overwrite the schedule someone changed in the Kress app with the Fleet+ version?')) return; S.runner.force = ((S.runner.force || []).filter((f) => f.key !== el.dataset.rforce)).concat({ key: el.dataset.rforce, at: new Date().toISOString() }); try { await pushOrders('overwrite after conflict'); } catch (e) { banner = { cls: 'bad', text: '☁ ' + e.message }; } await persist(); render(); });
     on('[data-rforget]', 'click', async (el) => { S.runner.force = ((S.runner.force || []).filter((f) => f.key !== el.dataset.rforget)).concat({ key: el.dataset.rforget, at: new Date().toISOString(), forget: true }); try { await pushOrders('keep Kress version after conflict'); } catch (e) { banner = { cls: 'bad', text: '☁ ' + e.message }; } logEvent('Kept Kress schedule after conflict (runner)'); await persist(); render(); });
+    on('#pauseGo', 'click', () => doPause());
+    on('#pauseSched', 'click', () => { const { o, next } = modal.pause; modal = null; preview(next, { title: 'Send to mowers?', subtitle: `${C.orderSummary(o)}. Fleet+ edits these map schedules now and restores them after ${C.fmtTime(new Date(o.end))} ${new Date(o.end).toLocaleDateString()}.`, okLabel: 'Confirm & send', done: 'Order sent. Schedules will be restored when it ends.' }); });
     on('[data-forget]', 'click', async (el) => { delete S.maps[el.dataset.forget]; mapsDirty = true; logEvent('Kept Kress schedule after conflict; Fleet+ will not restore that map'); await persist(); render(); });
     on('#author', 'change', (el) => { S.author = el.value.trim(); persist(); });
     on('#export', 'click', () => copy(S.orders.filter((o) => !o.cancelled).sort((a, b) => new Date(a.start) - new Date(b.start)).map(C.orderSummary).join('\n')));
     on('#exportjson', 'click', () => copy(JSON.stringify(S, null, 2)));
   }
 
+  if (hasChrome) { try { chrome.storage.local.get(['fpUpdProblem'], (v) => { if (v && v.fpUpdProblem) { updProblem = v.fpUpdProblem; render(); } }); } catch (e) { /* not the extension */ } }
   window.__fleetPlus = { toggle, refresh, version: VERSION };
   render();
   rawLoad().then((s) => {
