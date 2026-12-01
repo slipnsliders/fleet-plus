@@ -1,0 +1,41 @@
+name: kress-reachability-probe
+on:
+  push:
+    branches: [runner-probe]
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Probe (no credentials; one deliberately invalid login)
+        run: |
+          cat > probe.mjs <<'JS'
+          const ua = 'FleetPlus-runner-probe/0.1';
+          const tests = [
+            ['GET id.kress.com /', 'https://id.kress.com/', { headers: { 'User-Agent': ua } }],
+            ['POST id.kress.com /oauth/token (fake user)', 'https://id.kress.com/oauth/token', { method: 'POST', headers: { 'User-Agent': ua, 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({ grant_type: 'password', client_id: '931d4bc4-3192-405a-be78-98e43486dc59', username: 'fleetplus-probe@example.invalid', password: 'not-a-real-password', scope: '*' }) }],
+            ['GET fleet.kress.com /api/actor (no auth)', 'https://fleet.kress.com/api/actor', { headers: { 'User-Agent': ua, Accept: 'application/json' } }],
+            ['GET fleet.kress.com /login', 'https://fleet.kress.com/login', { headers: { 'User-Agent': ua }, redirect: 'manual' }],
+          ];
+          const out = [];
+          for (const [name, url, opt] of tests) {
+            try {
+              const r = await fetch(url, opt); const body = await r.text();
+              out.push({ name, status: r.status, type: r.headers.get('content-type'), server: r.headers.get('server'), cfMitigated: r.headers.get('cf-mitigated'),
+                location: (r.headers.get('location') || '').replace(/[?#].*$/, ''), challenge: /just a moment|cf-chl|challenge-platform|turnstile/i.test(body),
+                jsonKeys: (() => { try { return Object.keys(JSON.parse(body)); } catch { return null; } })(), snippet: body.slice(0, 160).replace(/\s+/g, ' ') });
+            } catch (e) { out.push({ name, error: String(e) }); }
+          }
+          console.log(JSON.stringify(out, null, 2));
+          (await import('fs')).writeFileSync('probe-result.json', JSON.stringify({ at: new Date().toISOString(), out }, null, 2));
+          JS
+          node probe.mjs
+      - name: Save result
+        run: |
+          git config user.name "fleet-plus-probe"; git config user.email "probe@users.noreply.github.com"
+          git add probe-result.json && git commit -m "probe result" && git push
