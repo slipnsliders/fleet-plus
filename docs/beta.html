@@ -40,7 +40,7 @@ textarea{min-height:70px}
 <header><div class="wrap">
 <h1>Fleet+ <small>beta</small></h1>
 <p class="lead">Thanks for testing! Fleet+ is a free add-on for <b>Kress Fleet</b> (fleet.kress.com): every map and mower on one screen, a scheduler you can talk to (“park all mowers 3–6am tonight for irrigation”, “go mow #5 rough”), stuck-spot patterns and a maintenance log. Plan on about <b>20 minutes</b>, then send me your answers from the form at the bottom.</p>
-<p class="muted" style="color:#cfe0d3;margin:10px 0 0">— Benton Hodges, Mountain West Turf Tech</p>
+<p class="muted" style="color:#cfe0d3;margin:10px 0 0">— Benton Hodges, Mountain West Turf Tech · current version <b>0.11.2</b> (Dec 1, 2026)</p>
 </div></header>
 <div class="wrap">
 
@@ -185,17 +185,21 @@ const TOUR = [
   ['09', 'Week: every mower’s week, with your orders on top'],
   ['10', 'Maintenance log: blades, service history, CSV'],
   ['11', 'Settings: health check, backups, replay the tour'],
+  [{ phone: 'img/18b-phone-kress-pill-open.jpg', desktop: 'img/16-desktop-kress-chips.jpg' }, 'On any Kress page: Fleet+ shortcuts (on phones, one small pill you can drag)'],
+  [{ phone: 'img/17-phone-back-to-kress.jpg', desktop: 'img/17-desktop-back-to-kress.jpg' }, 'Red “Back to Kress” button on every Fleet+ screen'],
 ];
+const V = '0.11.2'; // bump with each release so phones don't show old cached pictures
+const src = (n, k) => (typeof n === 'string' ? `img/tour/tour-${k}-${n}.jpg` : n[k]) + '?v=' + V;
 const isPhoneUA = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 700;
 let tk = isPhoneUA ? 'phone' : 'desktop'; let ti = 0;
 const timg = document.getElementById('tourImg');
 function showTour() {
   const [n, cap] = TOUR[ti];
-  timg.src = `img/tour/tour-${tk}-${n}.jpg`; timg.alt = cap; timg.style.maxWidth = tk === 'phone' ? '330px' : '100%';
+  timg.src = src(n, tk); timg.alt = cap; timg.style.maxWidth = tk === 'phone' ? '330px' : '100%';
   document.getElementById('tourCap').textContent = cap; document.getElementById('tourNum').textContent = `${ti + 1}/${TOUR.length}`;
   document.getElementById('tourDots').innerHTML = TOUR.map((_, i) => `<span class="${i === ti ? 'on' : ''}"></span>`).join('');
   document.querySelectorAll('#tourSeg button').forEach((b) => b.classList.toggle('on', b.dataset.k === tk));
-  const nx = TOUR[(ti + 1) % TOUR.length][0]; new Image().src = `img/tour/tour-${tk}-${nx}.jpg`;
+  const nx = TOUR[(ti + 1) % TOUR.length][0]; new Image().src = src(nx, tk);
 }
 document.getElementById('tPrev').onclick = () => { ti = (ti - 1 + TOUR.length) % TOUR.length; showTour(); };
 document.getElementById('tNext').onclick = () => { ti = (ti + 1) % TOUR.length; showTour(); };
