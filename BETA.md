@@ -1,5 +1,7 @@
 # Fleet+ beta: tester guide
 
+**Testers: start with the step-by-step page and feedback form at https://slipnsliders.github.io/fleet-plus/beta.html**
+
 Thanks for testing Fleet+! It's a free add-on for **Kress Fleet** (fleet.kress.com) that gives superintendents one screen for the whole robotic fleet: every map at once, a plain-English scheduler you can type or speak to, stuck-spot patterns, weather, maintenance.
 
 ## What you need
@@ -42,7 +44,7 @@ Follow **Install** on the project page: https://github.com/slipnsliders/fleet-pl
 ## Known limits (beta)
 - Stuck-spot patterns start empty: Fleet+ records errors from the day you install it (more often with the computer extension running).
 - Orders more than 6 days long, or windows more than 6 days out, are saved and sent automatically when they're within 6 days.
-- Restoring after an order ends happens while Chrome is open with the extension, or the next time Fleet+ opens on that device.
+- Parks that start now use the mowers' own pause, so they restart by themselves. Schedule edits for later windows are put back while Chrome is running on that computer (no Kress tab or reload needed), or the next time Fleet+ opens.
 - Not affiliated with Kress or Positec.
 
 ## Optional: the runner
