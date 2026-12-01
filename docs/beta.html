@@ -40,7 +40,7 @@ textarea{min-height:70px}
 <header><div class="wrap">
 <h1>Fleet+ <small>beta</small></h1>
 <p class="lead">Thanks for testing! Fleet+ is a free add-on for <b>Kress Fleet</b> (fleet.kress.com): every map and mower on one screen, a scheduler you can talk to (“park all mowers 3–6am tonight for irrigation”, “go mow #5 rough”), stuck-spot patterns and a maintenance log. Plan on about <b>20 minutes</b>, then send me your answers from the form at the bottom.</p>
-<p class="muted" style="color:#cfe0d3;margin:10px 0 0">— Benton Hodges, Mountain West Turf Tech · latest version <b class="latestV">0.11.4</b></p>
+<p class="muted" style="color:#cfe0d3;margin:10px 0 0">— Benton Hodges, Mountain West Turf Tech · latest version <b class="latestV">0.12.0</b></p>
 </div></header>
 <div class="wrap">
 
@@ -206,14 +206,15 @@ const TOUR = [
   ['05', '💧 Irrigation lockout: hours, nights, holes'],
   ['06', '⏸ Parks that start now use the mowers’ own pause'],
   ['07', 'Map: mowers, base stations, no-go areas, zones'],
-  ['08', 'Issues & stuck tracker: pinned where it happened'],
-  ['09', 'Week: every mower’s week, with your orders on top'],
-  ['10', 'Maintenance log: blades, service history, CSV'],
-  ['11', 'Settings: health check, backups, replay the tour'],
+  [{ phone: 'img/19c-phone-send-to-me.jpg', desktop: 'img/19-desktop-maintenance-points.jpg' }, '🔧 Maintenance points, and 📍 send a mower to you'],
+  ['09', 'Issues & stuck tracker: pinned where it happened'],
+  ['10', 'Week: every mower’s week, with your orders on top'],
+  ['11', 'Maintenance log: blades, service history, CSV'],
+  ['12', 'Settings: health check, backups, replay the tour'],
   [{ phone: 'img/18b-phone-kress-pill-open.jpg', desktop: 'img/16-desktop-kress-chips.jpg' }, 'On any Kress page: Fleet+ shortcuts (on phones, one small pill you can drag)'],
   [{ phone: 'img/17-phone-back-to-kress.jpg', desktop: 'img/17-desktop-back-to-kress.jpg' }, 'Red “Back to Kress” button on every Fleet+ screen'],
 ];
-const V = '0.11.4'; // bump with each release so phones don't show old cached pictures
+const V = '0.12.0'; // bump with each release so phones don't show old cached pictures
 const src = (n, k) => (typeof n === 'string' ? `img/tour/tour-${k}-${n}.jpg` : n[k]) + '?v=' + V;
 const isPhoneUA = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 700;
 let tk = isPhoneUA ? 'phone' : 'desktop'; let ti = 0;
@@ -256,6 +257,8 @@ const LOOK = [
   ['map', '📍', 'Map', 'Do your maps look right, and are mowers where you’d expect them?'],
   ['week', '▦', 'Week', 'Does the week match the schedule you set in Kress?'],
   ['care', '🔧', 'Maintenance', 'Do “blade hours left” match Kress’s own maintenance page?'],
+  ['mpoint', '🔧', 'Maintenance point', 'Map → open a map → <b>+ Add a point</b> → tap your shop or wash pad and name it. Does it land where you tapped? Then open a mower: does it say Go-To is on, or “Kress hasn’t switched on Go-To yet”? (Don’t send unless you can see the mower.)'],
+  ['sendme', '📍', 'Send a mower to me', 'Standing on the course, tap <b>📍 Send a mower to me</b>. Does the blue dot match where you are, and does it pick the closest mower? You can close it without sending.'],
 ];
 const SCHED = [
   ['type', '⌨️', 'Type an order', 'Scheduler → type <code>park all mowers 3-6am tonight for irrigation</code>. Does the plan, and “What this blocks”, match your real schedule? Then <b>Discard</b>.'],

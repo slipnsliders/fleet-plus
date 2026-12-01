@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fleet+ for Kress Fleet
 // @namespace    slipnsliders.fleetplus
-// @version      0.11.4
+// @version      0.12.0
 // @description  Plain-English mowing orders for Kress Fleet: park mowers for irrigation, events, aerification; edits the map schedule and puts it back when the window ends. Updates itself.
 // @match        https://fleet.kress.com/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
 // ==/UserScript==
 (function (G) {
   'use strict';
-  const VERSION = '0.11.4';
+  const VERSION = '0.12.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -507,6 +507,7 @@
       slots: ((cfg.sc && cfg.sc.slots) || []).map(fromDeviceSlot),
       slotSource: 'device',
       zones: ((cfg.rtk && cfg.rtk.zs) || []).map((z) => ({ id: z.id, name: null, heightMm: z.cfg && z.cfg.modules && z.cfg.modules.EA && z.cfg.modules.EA.h })),
+      caps: Array.isArray(p.capabilities) ? p.capabilities.slice() : [],
       map: null,
     }, extra);
   }
@@ -805,6 +806,40 @@
     const confirmed = echoed != null && (mins === 0 ? echoed === 0 : echoed > 0 && Math.abs(echoed - mins) <= 3);
     return { mower: mower.name, uuid: mower.uuid, minutes: mins, acked: r.acked, echoed, confirmed };
   }
+  // ---------- Go-To: send a mower to a spot (maintenance point, "send to me") ----------
+  // Kress portal: { cmd: 119 (GoTo), rtk: { goto: [lat, lng] } } and { cmd: 122 (GoToMarker), gotom: { type, id } }.
+  // The portal only offers these on mowers whose Kress capabilities include "goto"; the mower plans its own route on its map.
+  const CMD = { home: 3, goTo: 119, goToMarker: 122 };
+  const MARKER_TYPE = { base_station: 1, recovery_point: 2, magnetic_strip: 3, ball_drop_point: 4, maintenance_point: 5 };
+  const canGoTo = (m) => !!(m && Array.isArray(m.caps) && m.caps.includes('goto'));
+  async function mowerLink(api, mower) {
+    const cfgs = await api.post(`/users/${mower.owner}/locations/${mower.location}/mqtt`);
+    const list = Array.isArray(cfgs) ? cfgs : (cfgs && cfgs.data) || [];
+    const cfg = list.find((c) => c.items && c.items[mower.uuid]);
+    if (!cfg) throw new Error(`Kress didn’t give a link for ${mower.name}.`);
+    return cfg;
+  }
+  /** Send one command to a mower and wait for its next status report. */
+  async function sendMowerCommand(api, mower, body, opts = {}) {
+    const cfg = await mowerLink(api, mower);
+    msgSeq = msgSeq >= 65535 ? 1024 : msgSeq + 1;
+    const message = Object.assign({ id: msgSeq, uuid: mower.uuid, tm: new Date().toISOString().slice(0, 19) + 'Z' }, body);
+    const r = await mqttCommand(cfg, cfg.items[mower.uuid], message, Object.assign({ accept: (m) => m && m.dat }, opts));
+    const dat = r.reply && r.reply.dat;
+    return { mower: mower.name, uuid: mower.uuid, acked: r.acked, status: dat ? dat.ls : null, error: dat ? dat.le : null };
+  }
+  /** Send a mower to [lat, lng] (it must be inside its map's mowing area). */
+  function goToMower(api, mower, pt, opts = {}) {
+    if (!Array.isArray(pt) || pt.length < 2 || !isFinite(pt[0]) || !isFinite(pt[1])) return Promise.reject(new Error('No spot to send it to.'));
+    return sendMowerCommand(api, mower, { cmd: CMD.goTo, rtk: { goto: [Number(Number(pt[0]).toFixed(8)), Number(Number(pt[1]).toFixed(8))] } }, opts);
+  }
+  /** Send a mower to a marker Kress has on the map (a maintenance point mapped in the Kress app). */
+  function goToMarker(api, mower, marker, opts = {}) {
+    const type = typeof marker.type === 'number' ? marker.type : MARKER_TYPE[marker.type];
+    if (!type || marker.id == null) return Promise.reject(new Error('Unknown map marker.'));
+    return sendMowerCommand(api, mower, { cmd: CMD.goToMarker, gotom: { type, id: Number(marker.id) } }, opts);
+  }
+
   /** Can this park be done with the mowers' own timed pause (no schedule edit, nothing to restore)? */
   function pausePlan(order, fleet, now = new Date()) {
     if (!order || order.action !== 'park' || order.repeat) return { ok: false, why: 'Only one-off parks can use the mowers’ own pause.' };
@@ -840,6 +875,7 @@
       boundaries, zones,
       exclusions: (L.exclusions || []).filter((e) => e.enabled !== false).map((e) => ({ id: e.id, name: e.name, rings: rings(e.contours) })),
       stations: (L.markers || []).filter((m) => m.type === 'base_station' && Array.isArray(m.record)).map((m) => ({ id: m.id, pos: m.record })),
+      markers: (L.markers || []).filter((m) => m.type !== 'base_station' && Array.isArray(m.record)).map((m) => ({ id: m.id, type: m.type, name: m.name || null, pos: m.record })),
     };
   }
 
@@ -932,6 +968,57 @@
     let best = null; let bd = Infinity;
     for (const x of map.zones) for (const r of x.rings) for (let i = 0; i < r.outer.length; i += 4) { const d = distM(pt, r.outer[i]); if (d < bd) { bd = d; best = x; } }
     return best ? `edge of ${best.name}` : null;
+  }
+
+  // ---------- reachability: mowers only drive inside their map's mowing zones ----------
+  /** Closest point to p on segment a–b (lat/lng, fine at golf-course scale). */
+  function nearestOnSeg(p, a, b) {
+    const k = Math.cos(p[0] * Math.PI / 180); const ax = a[1] * k; const ay = a[0]; const bx = b[1] * k; const by = b[0]; const px = p[1] * k; const py = p[0];
+    const dx = bx - ax; const dy = by - ay; const L = dx * dx + dy * dy; let t = L ? ((px - ax) * dx + (py - ay) * dy) / L : 0; t = Math.max(0, Math.min(1, t));
+    return [ay + t * dy, (ax + t * dx) / k];
+  }
+  const centroidOf = (ring) => { let a = 0; let b = 0; ring.forEach((q) => { a += q[0]; b += q[1]; }); return [a / ring.length, b / ring.length]; };
+  /** Step `m` metres from p toward q. */
+  function stepToward(p, q, m) { const d = distM(p, q); if (!d) return p; const t = Math.min(1, m / d); return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]; }
+  const inNoGo = (map, pt) => map.exclusions.some((x) => inShape(pt, x.rings));
+  /**
+   * Where a mower on this map can actually get to near `pt`.
+   * → { ok, pt, zone, movedM, inside } — inside = the spot itself is mowable; otherwise pt is the nearest mowable spot (a couple of metres in from the edge).
+   */
+  function reachablePoint(map, pt, maxMoveM = 150) {
+    if (!map || !pt) return { ok: false, why: 'No map.' };
+    const zIn = map.zones.find((z) => inShape(pt, z.rings));
+    if (zIn && !inNoGo(map, pt)) return { ok: true, pt, zone: zIn, movedM: 0, inside: true };
+    let best = null; let bd = Infinity;
+    for (const z of map.zones) for (const r of z.rings) {
+      const ring = r.outer; if (ring.length < 3) continue;
+      const step = ring.length > 2000 ? 3 : 1;
+      for (let i = 0; i < ring.length; i += step) { const a = ring[i]; const b = ring[(i + step) % ring.length]; const q = nearestOnSeg(pt, a, b); const d = distM(pt, q); if (d < bd) { bd = d; best = { q, z, r }; } }
+    }
+    if (!best || bd > maxMoveM) return { ok: false, why: best ? `The nearest mowing area is ${Math.round(bd)} m away.` : 'This map has no mowing zones.', movedM: best ? bd : null };
+    // Nudge in from the edge until the point is inside the zone and out of no-go areas
+    const c = centroidOf(best.r.outer); let q = best.q;
+    for (let m = 1.5; m <= 12; m += 1.5) { const t = stepToward(best.q, c, m); if (inShape(t, best.z.rings) && !inNoGo(map, t)) { q = t; break; } }
+    if (!inShape(q, best.z.rings) || inNoGo(map, q)) return { ok: false, why: 'Couldn’t find a mowable spot near there.' };
+    return { ok: true, pt: q, zone: best.z, movedM: distM(pt, q), inside: false };
+  }
+  /** Which active map covers this spot (or comes closest)? */
+  function mapForPoint(fleet, pt, maxMoveM = 150) {
+    let best = null;
+    for (const mp of Object.values(fleet.maps || {})) { const r = reachablePoint(mp, pt, maxMoveM); if (r.ok && (!best || r.movedM < best.r.movedM)) best = { map: mp, r }; }
+    return best;
+  }
+  /** Mowers that can be sent to pt on this map, best first: online, Go-To capable, not mid-error, closest. */
+  function rankMowersFor(fleet, mapKey, pt) {
+    return (fleet.mowers || []).filter((m) => m.map === mapKey).map((m) => ({ m, d: m.gps ? distM(m.gps, pt) : Infinity }))
+      .sort((a, b) => (b.m.online - a.m.online) || (canGoTo(b.m) - canGoTo(a.m)) || (!!a.m.errorCode - !!b.m.errorCode) || (a.d - b.d)).map((x) => Object.assign({ distM: x.d }, x));
+  }
+  /** Mowers due for a blade change (or close to it). */
+  function maintenanceDue(m, warnHrs = 10) {
+    if (!m || m.bladeLeftHrs == null) return null;
+    if (m.bladeLeftHrs <= 0) return { level: 'due', text: 'Blade life used up' };
+    if (m.bladeLeftHrs <= warnHrs) return { level: 'soon', text: `Blade change in ~${m.bladeLeftHrs} h` };
+    return null;
   }
 
   // ---------- weather ----------
@@ -1133,6 +1220,11 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.12.0': [
+      '🔧 <b>Maintenance points.</b> On the Map, open a map and tap <b>+ Add a point</b>, then tap where mowers should go for a blade change or a wash (shop apron, wash pad, hose bib). Fleet+ checks a mower can actually reach it and moves it to the nearest mowable spot if not. Points you mapped in the Kress app show too.',
+      '📍 <b>Send a mower to me.</b> Uses your phone’s location: Fleet+ picks the closest mower on that map and sends it to where you’re standing (or the nearest spot it can reach). On Kress pages it’s in the phone pill’s shortcuts.',
+      '🚜 Sending uses Kress’s own Go-To, the same command the Kress portal sends. The mower finds its own way across its map. Kress only switches Go-To on for mowers with newer firmware; until then Fleet+ says so and Send lights up by itself when Kress adds it. Mowers due a blade change show on Overview with one-tap Send buttons.',
+    ],
     '0.11.4': [
       '🔄 <b>Updating is now obvious.</b> When a new Fleet+ is out you’ll see a green “Update available” bar with an <b>Update now</b> button (and ↑ on the phone pill). On a computer it updates in place; on a phone it opens the update and shows exactly which buttons to tap. ⚙ Settings shows your version, the latest one, and 🔄 Check for updates.',
     ],
@@ -1199,6 +1291,7 @@
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
     makeApi, pauseMower, pausePlan, mqttCommand, mqttUsername, MAX_PAUSE_MIN, loadFleet, zoneIdsFor, mowersForMow, parseZoneName, conventionName, normalizeSpoken, resolveZones, describeZone, AREA_WORDS, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
     recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,
+    CMD, MARKER_TYPE, canGoTo, sendMowerCommand, goToMower, goToMarker, reachablePoint, mapForPoint, rankMowersFor, maintenanceDue,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   else G.FleetPlusCore = core;
@@ -1222,14 +1315,14 @@
   const rawLoad = async () => { try { if (hasChrome) return (await chrome.storage.local.get(KEY))[KEY] || {}; return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
   const rawSave = async (v) => { try { if (hasChrome) await chrome.storage.local.set({ [KEY]: v }); else localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* blocked */ } };
   const FEATURE_DEFAULTS = { weather: true, history: true, stack: true, chips: true };
-  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, fabMini: false, fabPos: null, latestVer: null, latestAt: 0, problemsOnly: false, zoneAliases: {}, zoneLabels: {}, irrigation: null, issueLog: {}, spotFixes: [], service: {}, runner: null, tourDone: false };
+  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, fabMini: false, fabPos: null, latestVer: null, latestAt: 0, problemsOnly: false, zoneAliases: {}, zoneLabels: {}, irrigation: null, issueLog: {}, spotFixes: [], service: {}, runner: null, tourDone: false, mpoints: {} };
   const feat = (k) => (S.features && k in S.features ? S.features[k] : FEATURE_DEFAULTS[k]) !== false;
   let S = Object.assign({}, DEFAULTS);
   let mapsDirty = false;
   /** Save without clobbering what the background worker wrote meanwhile. */
   async function persist() {
     const fresh = Object.assign({}, DEFAULTS, await rawLoad());
-    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, fabMini: !!S.fabMini, fabPos: S.fabPos || null, latestVer: S.latestVer || null, latestAt: S.latestAt || 0, problemsOnly: !!S.problemsOnly, zoneAliases: S.zoneAliases || {}, zoneLabels: S.zoneLabels || {}, irrigation: S.irrigation || null, issueLog: S.issueLog || {}, spotFixes: S.spotFixes || [], service: S.service || {}, runner: S.runner || null, tourDone: !!S.tourDone });
+    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, fabMini: !!S.fabMini, fabPos: S.fabPos || null, latestVer: S.latestVer || null, latestAt: S.latestAt || 0, problemsOnly: !!S.problemsOnly, zoneAliases: S.zoneAliases || {}, zoneLabels: S.zoneLabels || {}, irrigation: S.irrigation || null, issueLog: S.issueLog || {}, spotFixes: S.spotFixes || [], service: S.service || {}, runner: S.runner || null, tourDone: !!S.tourDone, mpoints: S.mpoints || {} });
     out.history = C.mergeHistory(fresh.history, S.history);
     const evs = {}; [...(fresh.events || []), ...(S.events || [])].forEach((e) => { evs[e.at + e.text] = e; });
     out.events = Object.values(evs).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 200);
@@ -1253,6 +1346,7 @@
   let view = 'overview'; let draft = null; let filter = ''; let drawer = null; let mapFocus = ''; let clusterFocus = null;
   let schedDay = 0; let issuesAll = false;
   let trk = { map: '', mower: '', days: 30, status: 'all', sel: null, open: null, fixOpen: null }; // stuck tracker filters
+  let mpPlace = null; let mpPending = null; // maintenance point: map being placed on / spot waiting for a name
   let wx = null; let wxAt = 0; let wxErr = null; let modal = null; let scrollToDraft = false;
   const isPhone = () => window.innerWidth < 820;
 
@@ -1430,7 +1524,7 @@
   h2{font-size:15px;margin:18px 0 10px}ul{margin:6px 0 0 18px;padding:0}li{margin:3px 0}
   .mrow{display:grid;grid-template-columns:14px minmax(100px,1fr) minmax(170px,1.6fr) 80px minmax(120px,1.3fr);gap:10px;align-items:center;padding:8px 4px;border-top:1px solid #f0f2ef;cursor:pointer}
   .mrow:hover{background:#f7faf6}
-  .svgwrap{background:#e9efe6;border-radius:10px;overflow:hidden}.svgwrap svg{display:block;width:100%;height:auto;max-height:72vh;max-height:72dvh}
+  .svgwrap{background:#e9efe6;border-radius:10px;overflow:hidden}.sendmap .svgwrap svg{max-height:38vh;max-height:38dvh}.svgwrap.placing svg{cursor:crosshair;outline:3px solid #1d5fa8;outline-offset:-3px;border-radius:10px}.placehint{margin-top:10px;background:#e6f0fb;border:1px solid #9cc0ea;color:#123d6b;padding:8px 12px;border-radius:8px}.mpbox{margin-top:14px;border-top:1px solid #e3e8e1;padding-top:10px}.mpform{background:#f4f8fd;border:1px solid #c9dcf2;border-radius:8px;padding:10px;margin:8px 0}.mprow{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #eef1ec;flex-wrap:wrap}.mpdot{width:28px;height:28px;border-radius:50%;background:#1d5fa8;display:inline-flex;align-items:center;justify-content:center;font-size:14px;flex:none}.mpdot.k{background:#1b1f1b}.infobox{background:#fff7e6;border:1px solid #f0d199;color:#5c4210;border-radius:8px;padding:8px 10px;margin:6px 0;font-size:13.5px}.infobox a{color:#8a5a00}.svgwrap svg{display:block;width:100%;height:auto;max-height:72vh;max-height:72dvh}
   .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
   .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#556;margin:8px 0}.legend span{display:flex;align-items:center;gap:5px}
   .sched{display:grid;grid-template-columns:160px repeat(7,1fr);gap:0;font-size:12px}
@@ -1525,6 +1619,7 @@
     fabOpen = false;
     if (v === 'update') { view = 'settings'; drawer = null; toggle(true); doUpdate(); return; }
     if (v === 'min' || v === 'max') { S.fabMini = v === 'min'; persist(); renderStack(); return; }
+    if (v === 'sendme') { view = 'map'; drawer = null; toggle(true); render(); if (fleet) sendToMe('', ''); else toast('Fleet+ is still loading; try again in a moment.'); return; }
     view = v === 'say' ? 'orders' : v; drawer = null; toggle(true); render();
     if (v === 'say') { const c = $('#cmd'); if (c) { c.focus(); startVoice(c); } }
   };
@@ -1687,6 +1782,7 @@
     h += `<div class="row" style="margin:-4px 0 12px"><button class="btn ghost sm" id="brief">Copy crew brief</button><span class="muted">Status, errors, today’s orders, weather and blades due, ready to text the crew.</span></div>`;
     const ap = activeParks(); const upcoming = S.orders.filter((o) => C.orderStatus(o) === 'upcoming');
     if (ap.length || upcoming.length) h += `<div class="card"><b>Orders</b>${[...ap, ...upcoming].slice(0, 4).map((o) => `<div class="muted" style="margin-top:4px"><span class="pill ${C.orderStatus(o) === 'active' ? 'warn' : 'info'}">${C.orderStatus(o)}</span> ${esc(C.orderSummary(o))}</div>`).join('')}</div>`;
+    { const due = dueToSend(); if (due.length) h += `<div class="card"><b>🔧 Due for maintenance</b>${due.map((x) => `<div class="row" style="margin-top:6px;flex-wrap:wrap;gap:6px"><span class="dot k-${C.statusKind(x.m)}"></span><b>${esc(x.m.name)}</b><span class="pill ${x.due.level === 'due' ? 'bad' : 'warn'}">${esc(x.due.text)}</span><span style="flex:1"></span>${sendButtons(x.m)}</div>`).join('')}</div>`; }
     const maps = mapsInScope();
     const shown = S.problemsOnly ? ms.filter((m) => problems(m).length) : ms;
     h += `<div class="row" style="margin-bottom:10px"><label class="row muted"><input type="checkbox" id="problemsOnly" ${S.problemsOnly ? 'checked' : ''}> Problems only</label><span class="muted">(errors, silent, low battery, blades due, parked)</span></div>`;
@@ -1741,6 +1837,7 @@
         <div>Work hours<b>${m.workHrs != null ? m.workHrs.toLocaleString() : '—'}</b></div><div>Charge cycles<b>${m.cycles != null ? m.cycles : '—'}</b></div>
         <div>Distance<b>${m.distanceKm != null ? m.distanceKm.toLocaleString() + ' km' : '—'}</b></div><div>Firmware<b style="font-size:12px">${esc(m.fw || '—')}</b></div></div>
       ${map ? `<div style="margin:6px 0">${svgMap(map, { width: 420, labels: false, clusters: C.clusterStuck((S.history || []).filter((e) => e.u === m.uuid), fleet), only: m.uuid })}</div>` : ''}
+      ${map ? `<h2>🔧 Send it somewhere</h2>${(() => { const d = C.maintenanceDue(m); return d ? `<div style="margin-bottom:6px"><span class="pill ${d.level === 'due' ? 'bad' : 'warn'}">${esc(d.text)}</span></div>` : ''; })()}<div class="row" style="flex-wrap:wrap;gap:6px">${sendButtons(m)}<button class="btn ghost sm" data-sendme="${esc(map.key)}~${esc(m.uuid)}">📍 To me</button><button class="btn ghost sm" data-showmap="${esc(map.key)}">+ Maintenance point</button></div>${C.canGoTo(m) ? '' : `<div class="muted" style="margin-top:4px">Kress hasn’t switched on Go-To for this mower yet; Send lights up when it does.</div>`}` : ''}
       <h2>Schedule</h2>${slots.length ? `<ul>${slots.map((s) => `<li>${C.DAYNAMES[s.day]} ${C.minToClock(s.startMin)}–${C.minToClock(s.startMin + s.durMin)}${s.zones.length ? ' · ' + esc(s.zones.map((z) => zname(m, z)).join(', ')) : ''}</li>`).join('')}</ul>` : '<div class="muted">No schedule.</div>'}
       <h2>📝 Notes</h2>${((S.notes || {})[m.uuid] || []).slice().sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || new Date(b.at) - new Date(a.at)).map((n) => `<div class="note"><span>${n.pin ? '📌 ' : ''}${esc(n.text)}<br><small class="muted">${esc(new Date(n.at).toLocaleDateString())}${n.by ? ' · ' + esc(n.by) : ''}</small></span><button data-pinnote="${esc(n.id)}" title="Pin to top">📌</button><button data-delnote="${esc(n.id)}" title="Delete">✕</button></div>`).join('') || '<div class="muted">No notes. Blade guard, wheel wear, where it likes to get stuck…</div>'}
       <div class="row" style="margin-top:6px"><input id="noteText" placeholder="Add a note" style="flex:1"><button class="btn ghost sm" data-addnote="${esc(m.uuid)}">Add</button></div>
@@ -1763,7 +1860,8 @@
     const xo = (W - w * scale) / 2;
     const f = (p) => [xo + (p[1] - minLng) * kx * scale, pad + (maxLat - p[0]) * scale];
     const mPerUnit = (distPx) => distPx / scale / (Math.PI / 180) * 6371000 / 1; // not exact; used only for label sizing
-    return { f, W, H, scale, mPerUnit };
+    const inv = (x, y) => [maxLat - (y - pad) / scale, minLng + (x - xo) / (kx * scale)];
+    return { f, W, H, scale, mPerUnit, inv, pj: [maxLat, minLng, kx, scale, pad, xo] };
   }
   function pathOf(ring, f) {
     const step = ring.length > 600 ? Math.ceil(ring.length / 600) : 1;
@@ -1773,7 +1871,7 @@
   function svgMap(mp, opts = {}) {
     const extra = [...(opts.clusters || []).map((c) => c.center), ...fleet.mowers.filter((m) => m.map === mp.key && m.gps).map((m) => m.gps)];
     const pr = project([mp], (opts.width || 800) <= 500 ? 40 : 44, opts.width || 800, extra); if (!pr) return '<div class="muted" style="padding:20px">No map outline.</div>';
-    const { f, W, H } = pr; let s = Math.max(W, H) / ((opts.width || 800) <= 500 ? 380 : 800);
+    const { f, W, H, pj } = pr; let s = Math.max(W, H) / ((opts.width || 800) <= 500 ? 380 : 800);
     // Zoom: crop the view to these points (plus margin) and keep marks the same size on screen
     let vb = [0, 0, W, H];
     if (opts.zoomTo && opts.zoomTo.length) {
@@ -1801,9 +1899,17 @@
       const tip = q.items.slice(0, 8).map((i) => i.title).join('\n') + (n > 8 ? `\n+${n - 8} more` : '');
       g += `<g data-pin="${esc((q.items.find((i) => i.hl) || q.items[0]).k)}" style="cursor:pointer">${hl ? `<circle cx="${x0r(q.x)}" cy="${x0r(q.y)}" r="${r + 7 * s}" fill="none" stroke="#1b1f1b" stroke-width="${2 * s}" stroke-dasharray="${4 * s} ${3 * s}"/>` : ''}<circle cx="${x0r(q.x)}" cy="${x0r(q.y)}" r="${r}" fill="${col}" stroke="#fff" stroke-width="${2.5 * s}"><title>${esc(tip)}</title></circle>${n > 1 ? `<text x="${x0r(q.x)}" y="${x0r(q.y + 4.5 * s)}" font-size="${13 * s}" text-anchor="middle" fill="#fff" font-weight="800" pointer-events="none">${n}</text>` : ''}</g>`;
     });
+    if (opts.mpoints !== false) {
+      const wrench = (p, title, kress, hl) => { const [x, y] = f(p); return `<g${hl ? '' : ''}><circle cx="${x}" cy="${y}" r="${(hl ? 12 : 9.5) * s}" fill="${kress ? '#1b1f1b' : '#1d5fa8'}" stroke="#fff" stroke-width="${2.2 * s}"><title>${esc(title)}</title></circle><text x="${x}" y="${y + 4 * s}" font-size="${11 * s}" text-anchor="middle" pointer-events="none">🔧</text></g>`; };
+      (mp.markers || []).filter((k) => k.type === 'maintenance_point').forEach((k) => { g += wrench(k.pos, `Kress maintenance point ${k.name || k.id}`, true); });
+      mpointsFor(mp.key).forEach((q) => { g += wrench(q.p, `Maintenance point: ${q.name}`, false, opts.hlPoint === q.id); });
+    }
+    if (opts.pending) { const [x, y] = f(opts.pending); g += `<circle cx="${x}" cy="${y}" r="${10 * s}" fill="rgba(29,95,168,.35)" stroke="#1d5fa8" stroke-width="${2 * s}" stroke-dasharray="${3 * s} ${2 * s}"/>`; }
+    if (opts.me) { const [x, y] = f(opts.me.p); g += `<circle cx="${x}" cy="${y}" r="${Math.max(9 * s, Math.min(60 * s, (opts.me.acc || 0) * pr.scale / 111320))}" fill="rgba(66,133,244,.15)" stroke="rgba(66,133,244,.5)" stroke-width="${1 * s}"/><circle cx="${x}" cy="${y}" r="${7 * s}" fill="#4285f4" stroke="#fff" stroke-width="${2.5 * s}"><title>You</title></circle>`; }
+    if (opts.target) { const [x, y] = f(opts.target); g += `<g pointer-events="none"><circle cx="${x}" cy="${y}" r="${11 * s}" fill="none" stroke="#d35400" stroke-width="${2.5 * s}"/><path d="M${x - 16 * s} ${y}H${x - 6 * s}M${x + 6 * s} ${y}H${x + 16 * s}M${x} ${y - 16 * s}V${y - 6 * s}M${x} ${y + 6 * s}V${y + 16 * s}" stroke="#d35400" stroke-width="${2.5 * s}"/></g>`; }
     const colors = { mowing: '#2f8a46', home: '#3b7dd8', returning: '#7a5cc7', error: '#c0392b', offline: '#9aa39a' };
     fleet.mowers.filter((m) => m.map === mp.key && m.gps && (!opts.only || m.uuid === opts.only)).forEach((m) => { const [x, y] = f(m.gps); g += `<g data-mower="${esc(m.uuid)}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="${7 * s}" fill="${colors[C.statusKind(m)]}" stroke="#fff" stroke-width="${2 * s}"><title>${esc(m.name)} — ${esc(C.statusText(m))}</title></circle><text x="${x + 10 * s}" y="${y + 4 * s}" font-size="${12 * s}" font-weight="700" fill="#1b1f1b" stroke="#fff" stroke-width="${3 * s}" paint-order="stroke">${esc(m.name)}</text></g>`; });
-    return `<div class="svgwrap"><svg viewBox="${vb.map((v) => v.toFixed(1)).join(' ')}" xmlns="http://www.w3.org/2000/svg">${g}</svg></div>`;
+    return `<div class="svgwrap${opts.placing ? ' placing' : ''}"><svg viewBox="${vb.map((v) => v.toFixed(1)).join(' ')}" xmlns="http://www.w3.org/2000/svg" data-svgmap="${esc(mp.key)}" data-pj="${pj.join(',')}">${g}</svg></div>`;
   }
   const x0r = (v) => Math.round(v * 10) / 10;
   function renderMap() {
@@ -1815,14 +1921,131 @@
     if (mapFocus && fleet.maps[mapFocus]) {
       const mp = fleet.maps[mapFocus];
       const cl = clusters.filter((c) => c.map === mp.key);
-      h += `<div class="card"><div class="row"><b>${esc(mp.name)}</b><span class="muted">${esc((fleet.mode === 'dealer' ? ownerName(mp.uid) + ' · ' : '') + mp.locationName)} · ${fleet.mowers.filter((m) => m.map === mp.key).length} mowers · ${mp.zones.length} zones</span></div><div style="margin-top:10px">${svgMap(mp, { clusters: cl, width: 1000 })}</div>
+      h += `<div class="card"><div class="row"><b>${esc(mp.name)}</b><span class="muted">${esc((fleet.mode === 'dealer' ? ownerName(mp.uid) + ' · ' : '') + mp.locationName)} · ${fleet.mowers.filter((m) => m.map === mp.key).length} mowers · ${mp.zones.length} zones</span></div>${mpPlace === mp.key ? '<div class="placehint">🔧 <b>Tap the map</b> where mowers should go for maintenance: the shop apron, wash pad, a hose bib by a tee…</div>' : ''}<div style="margin-top:10px">${svgMap(mp, { clusters: cl, width: 1000, placing: mpPlace === mp.key, pending: mpPending && mpPending.map === mp.key ? mpPending.p : null })}</div>
+        ${renderMPoints(mp)}
         ${cl.length ? `<h2>Stuck spots here</h2><ul>${cl.map((c) => `<li><a href="#" data-cluster="${c.idx}">${esc(c.pattern)}</a> <span class="muted">last ${ago(c.last)}</span></li>`).join('')}</ul>` : ''}</div>`;
     } else {
+      h += `<div class="row" style="margin:0 0 10px;gap:8px;flex-wrap:wrap"><button class="btn ghost sm" data-sendme="~">📍 Send a mower to me</button><span class="muted">Open a map to add 🔧 maintenance points.</span></div>`;
       h += `<div class="tiles">${maps.map((mp) => `<div class="card" style="margin:0"><div class="row"><b>${esc(mp.name)}</b><span class="muted">${esc(fleet.mode === 'dealer' ? ownerName(mp.uid) : mp.locationName)}</span><button class="btn ghost sm" style="margin-left:auto" data-mapfocus="${esc(mp.key)}">Open</button></div>
         <div style="margin-top:8px">${svgMap(mp, { clusters: clusters.filter((c) => c.map === mp.key), width: 500, labels: false })}</div>
         <div class="muted" style="margin-top:6px">${fleet.mowers.filter((m) => m.map === mp.key).map((m) => `<span class="dot k-${C.statusKind(m)}"></span> ${esc(m.name)}`).join(' &nbsp; ')}</div></div>`).join('')}</div>`;
     }
     return h;
+  }
+
+  // ---------- 🔧 Maintenance points + 📍 Send to me ----------
+  // Fleet+ keeps its own named spots per map; Kress maintenance points mapped in the Kress app show too.
+  // Sending uses Kress's Go-To (the same command the Kress portal sends). The mower picks its own route on its map,
+  // over the paths Kress mapped between zones. It can't leave its map.
+  function mpointsFor(key) { return ((S.mpoints || {})[key] || []).filter((q) => Array.isArray(q.p)); }
+  function kressPoints(mp) { return (mp.markers || []).filter((k) => k.type === 'maintenance_point'); }
+  function pointRef(mapKey, pid) {
+    const mp = fleet.maps[mapKey]; if (!mp) return null;
+    if (String(pid).startsWith('k:')) { const k = kressPoints(mp).find((x) => String(x.id) === String(pid).slice(2)); return k ? { map: mp, pt: k.pos, label: k.name ? `Kress point “${k.name}”` : `Kress maintenance point ${k.id}`, marker: k } : null; }
+    const q = mpointsFor(mapKey).find((x) => x.id === pid); return q ? { map: mp, pt: q.p, label: q.name, point: q } : null;
+  }
+  function goToNote(mowers) {
+    const ok = mowers.filter((m) => C.canGoTo(m));
+    if (!mowers.length) return '<div class="muted">No mowers on this map.</div>';
+    if (ok.length === mowers.length) return '';
+    if (!ok.length) return `<div class="infobox">ℹ Kress hasn’t switched on <b>Go-To</b> for ${mowers.length > 1 ? 'the mowers on this map' : esc(mowers[0].name)} yet (it isn’t in ${mowers.length > 1 ? 'their' : 'its'} Kress features list). Points are saved now, and <b>Send</b> lights up by itself when Kress adds it in a firmware update.</div>`;
+    return `<div class="muted">Go-To is on for ${esc(ok.map((m) => m.name).join(', '))}; not yet for ${esc(mowers.filter((m) => !C.canGoTo(m)).map((m) => m.name).join(', '))}.</div>`;
+  }
+  function renderMPoints(mp) {
+    const pts = mpointsFor(mp.key); const kp = kressPoints(mp); const ms = fleet.mowers.filter((m) => m.map === mp.key);
+    let h = `<div class="mpbox" id="mpBox"><div class="row" style="align-items:baseline"><h2 style="margin:0;flex:1">🔧 Maintenance points</h2><button class="btn ${mpPlace === mp.key ? '' : 'ghost'} sm" data-mpadd="${esc(mp.key)}">${mpPlace === mp.key ? '✕ Stop placing' : '+ Add a point'}</button><button class="btn ghost sm" data-sendme="${esc(mp.key)}~">📍 Send a mower to me</button></div>
+      <div class="muted" style="margin:4px 0 8px">Where a mower drives itself when it needs a person: blade change, wash, a look-over. It finds its own way on <b>${esc(mp.name)}</b> over the paths Kress mapped between zones. A mower can’t leave its own map, so put a point on each map.</div>${goToNote(ms)}`;
+    if (mpPending && mpPending.map === mp.key) {
+      const r = mpPending.r;
+      h += `<div class="mpform">${r.ok ? `<div>📍 In <b>${esc(r.zone.name)}</b>${r.inside ? '' : ` <span class="pill warn">moved ${Math.round(r.movedM)} m</span> <span class="muted">That spot isn’t mowable (outside the zones or in a no-go), so the point sits at the nearest spot a mower can reach.</span>`}</div>
+        <div class="row" style="margin-top:6px"><input id="mpName" placeholder="Name it: Shop, Wash pad, #5 tee hose bib…" value="${esc(mpPending.name || '')}" style="flex:1"><button class="btn sm" id="mpSave">Save point</button><button class="btn ghost sm" id="mpCancel">Cancel</button></div>`
+        : `<div class="pill bad">Not reachable</div> ${esc(r.why)} Mowers only drive inside mapped zones. Tap closer to a zone. <button class="btn ghost sm" id="mpCancel">OK</button>`}</div>`;
+    }
+    const row = (pid, name, p, kress, extra) => `<div class="mprow"><span class="mpdot${kress ? ' k' : ''}">🔧</span><div style="flex:1"><b>${esc(name)}</b><div class="muted">${esc(C.placeName(mp, p) || '')}${kress ? ' · mapped in Kress' : ''}${extra || ''}</div></div><button class="btn sm" data-sendpt="${esc(mp.key)}~${esc(pid)}~">Send a mower…</button>${kress ? '' : `<button class="btn ghost sm" data-mpren="${esc(mp.key)}~${esc(pid)}" title="Rename">✎</button><button class="btn ghost sm" data-mpdel="${esc(mp.key)}~${esc(pid)}" title="Delete">✕</button>`}</div>`;
+    h += kp.map((k) => row('k:' + k.id, k.name || 'Maintenance point ' + k.id, k.pos, true)).join('');
+    h += pts.map((q) => row(q.id, q.name, q.p, false, q.by ? ' · ' + esc(q.by) : '')).join('');
+    if (!kp.length && !pts.length && !(mpPending && mpPending.map === mp.key)) h += '<div class="muted">None yet. Tap <b>+ Add a point</b>, then tap the map.</div>';
+    return h + '</div>';
+  }
+  function mapClick(svg, e) {
+    const key = svg.dataset.svgmap; if (mpPlace !== key) return;
+    const [maxLat, minLng, kx, scale, pad, xo] = svg.dataset.pj.split(',').map(Number);
+    const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const q = pt.matrixTransform(svg.getScreenCTM().inverse());
+    const ll = [maxLat - (q.y - pad) / scale, minLng + (q.x - xo) / (kx * scale)];
+    const r = C.reachablePoint(fleet.maps[key], ll);
+    mpPending = { map: key, p: r.ok ? r.pt : ll, tapped: ll, r, name: mpPending && mpPending.name }; render();
+    setTimeout(() => { const n = $('#mpName'); if (n) n.focus(); }, 30);
+  }
+  function mpSave() {
+    const name = ($('#mpName').value || '').trim(); if (!name) { toast('Give the point a name'); return; }
+    const k = mpPending.map; S.mpoints = S.mpoints || {};
+    (S.mpoints[k] = S.mpoints[k] || []).push({ id: 'mp' + Date.now().toString(36), name, p: mpPending.p.map((v) => Number(v.toFixed(8))), at: new Date().toISOString(), by: S.author || '' });
+    logEvent(`Added maintenance point “${name}” on ${fleet.maps[k].name}`);
+    mpPending = null; mpPlace = null; persist(); toast('Saved ' + name); render();
+  }
+  // Send modal: pick a mower, see the spot, send
+  function openSend(o) {
+    const ranked = C.rankMowersFor(fleet, o.map.key, o.pt);
+    if (!ranked.length) { banner = { cls: 'warn', text: `No mowers on ${o.map.name}.` }; render(); return; }
+    o.mower = o.mower && ranked.find((x) => x.m.uuid === o.mower) ? o.mower : ranked[0].m.uuid;
+    modal = { title: o.me ? '📍 Send a mower to you' : `🔧 Send to ${o.label}`, send: o, html: '' };
+    modal.html = sendHtml(o); render();
+  }
+  function sendHtml(o) {
+    const ranked = C.rankMowersFor(fleet, o.map.key, o.pt); const m = mowerByUuid(o.mower); const can = C.canGoTo(m);
+    const dist = (d) => (d === Infinity ? '' : d < 1000 ? ` · ${Math.round(d)} m away` : ` · ${(d / 1000).toFixed(1)} km away`);
+    const zoom = [o.pt, ...(o.me ? [o.me.p] : []), ...(m && m.gps ? [m.gps] : [])];
+    const where = C.placeName(o.map, o.pt);
+    let h = `<div class="sendmap" style="margin:-4px 0 8px">${svgMap(o.map, { width: 420, labels: true, target: o.pt, me: o.me, zoomTo: zoom, minZoom: 0.12, only: m && m.uuid })}</div>`;
+    if (o.me) {
+      h += `<p style="margin:0 0 6px">${o.r && !o.r.inside ? `You’re outside the mowing area (cart path, rough edge or a no-go), so it stops at the nearest mowable spot: <b>${Math.round(o.r.movedM)} m from you</b> in <b>${esc(o.r.zone.name)}</b>.` : `You’re in <b>${esc(where || o.map.name)}</b>. It drives to where you’re standing.`}</p>`;
+      if (o.me.acc > 15) h += `<p class="muted" style="margin:0 0 6px">Your phone’s location is only good to about ${Math.round(o.me.acc)} m right now. Step into the open and tap <a href="#" id="sendRelocate">find me again</a>.</p>`;
+    }
+    h += `<label class="muted">Mower</label><select id="sendMower" style="width:100%;margin:4px 0 8px">${ranked.map((x) => `<option value="${esc(x.m.uuid)}" ${x.m.uuid === o.mower ? 'selected' : ''}>${esc(x.m.name)} · ${esc(C.statusText(x.m))}${x.m.battery != null ? ' ' + x.m.battery + '%' : ''}${dist(x.distM)}${x.m.online ? '' : ' (offline)'}${C.canGoTo(x.m) ? '' : ' (no Go-To yet)'}</option>`).join('')}</select>`;
+    if (m && !m.online) h += `<div class="infobox">${esc(m.name)} is offline, so it can’t get the command.</div>`;
+    else if (!can) h += `<div class="infobox">ℹ Kress hasn’t switched on Go-To for ${esc(m.name)} yet (it isn’t in its Kress features list, firmware ${esc(m.fw || '?')}). The Kress portal hides its own Go-To button for it too. You can <a href="#" id="sendTry">try it anyway</a> while you’re watching the mower; it will most likely ignore it.</div>`;
+    h += `<p style="margin:8px 0">${esc(m ? m.name : 'The mower')} stops what it’s doing and drives itself to <b>${esc(o.me ? 'you' : o.label)}</b>${where && !o.me ? ` (${esc(where)})` : ''}, finding its own way on ${esc(o.map.name)}. When you’re done with it, press <b>Home</b> or <b>Start</b> in Kress.</p>`;
+    h += `<div class="row"><button class="btn" id="sendGo" ${m && m.online && can ? '' : 'disabled'}>${o.me ? '📍 Send it to me' : '🔧 Send it'}</button>${o.me ? '<button class="btn ghost" id="sendRelocate2">Find me again</button>' : ''}</div>`;
+    return h;
+  }
+  async function doSend(force) {
+    const o = modal.send; const m = mowerByUuid(o.mower); if (!m) return;
+    if (force && !confirm(`Try Go-To on ${m.name}? Kress doesn’t list it for this mower, so it may do nothing. Only try this while you can see the mower.`)) return;
+    modal = null; busy = true; render();
+    try {
+      const r = o.marker ? await C.goToMarker(api, m, o.marker) : await C.goToMower(api, m, o.pt);
+      const st = r.status != null ? (C.STATUS_TEXT[r.status] || 'status ' + r.status) : null;
+      const moving = r.status != null && [2, 3, 12, 4].includes(Number(r.status));
+      banner = { cls: r.error ? 'warn' : 'ok', text: `${o.me ? '📍' : '🔧'} Sent ${m.name} to ${o.me ? 'you' : o.label}. Kress took the command${st ? `; the mower reports “${st}”` : ''}${r.error ? ` with error: ${C.ERROR_HINT[r.error] || r.error}` : ''}.${moving ? '' : ' If it doesn’t start moving within a minute, it didn’t accept Go-To; tell Benton what it showed.'}` };
+      logEvent(`Sent ${m.name} to ${o.me ? 'a person (send to me)' : o.label} on ${o.map.name}${force ? ' (tried without Go-To listed)' : ''}`);
+      setTimeout(() => refresh(), 15000);
+    } catch (e) { banner = { cls: 'bad', text: `Couldn’t send ${m.name}: ${e.message}` }; }
+    busy = false; render();
+  }
+  function sendToMe(mapKey, uuid) {
+    if (!navigator.geolocation) { toast('This browser can’t share your location.'); return; }
+    toast('Finding you… (allow location if asked)');
+    navigator.geolocation.getCurrentPosition((pos) => {
+      const me = { p: [pos.coords.latitude, pos.coords.longitude], acc: pos.coords.accuracy };
+      const m = uuid && mowerByUuid(uuid); const key = (m && m.map) || mapKey;
+      let map; let r;
+      if (key && fleet.maps[key]) { map = fleet.maps[key]; r = C.reachablePoint(map, me.p); }
+      else { const hit = C.mapForPoint(fleet, me.p); if (hit) { map = hit.map; r = hit.r; } }
+      if (!map || !r || !r.ok) {
+        const near = !map && C.mapForPoint(fleet, me.p, 5000);
+        banner = { cls: 'warn', text: `📍 You’re not in or next to ${map ? map.name + '’s mowing area' : 'any mapped area'}${r && r.why ? ' (' + r.why.replace(/\.$/, '') + ')' : near ? ` (closest: ${near.map.name}, ${Math.round(near.r.movedM)} m)` : ''}. Walk to the area the mower works and try again.${me.acc > 30 ? ` Your location is only good to ±${Math.round(me.acc)} m.` : ''}` };
+        modal = null; render(); return;
+      }
+      openSend({ map, pt: r.pt, r, me, label: 'you', mower: uuid || (modal && modal.send && modal.send.mower) });
+    }, (err) => { banner = { cls: 'warn', text: err.code === 1 ? '📍 Location is blocked for fleet.kress.com. Allow it in your browser’s site settings (on iPhone: Settings → Safari → Location), then try again.' : `📍 Couldn’t get your location (${err.message}).` }; render(); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 5000 });
+  }
+  /** Mowers due for maintenance that have a point to go to. */
+  function dueToSend() {
+    return allMowers().map((m) => ({ m, due: C.maintenanceDue(m), map: m.map && fleet.maps[m.map] })).filter((x) => x.due && x.map && (mpointsFor(x.map.key).length || kressPoints(x.map).length));
+  }
+  function sendButtons(m, cls = 'ghost sm') {
+    const mp = m.map && fleet.maps[m.map]; if (!mp) return '';
+    return [...kressPoints(mp).map((k) => `<button class="btn ${cls}" data-sendpt="${esc(mp.key)}~k:${esc(k.id)}~${esc(m.uuid)}">🔧 ${esc(k.name || 'Kress point ' + k.id)}</button>`), ...mpointsFor(mp.key).map((q) => `<button class="btn ${cls}" data-sendpt="${esc(mp.key)}~${esc(q.id)}~${esc(m.uuid)}">🔧 ${esc(q.name)}</button>`)].join('');
   }
 
   // ---------- Issues ----------
@@ -2374,6 +2597,7 @@
     { view: 'orders', target: ['#irrBox'], title: '💧 Irrigation lockout', text: 'Pick the hours, the nights, and the whole course, a nine or certain holes. On a hole lockout, mowers keep mowing everywhere else.' },
     { view: 'orders', target: ['#cmd'], title: '⏸ Parks that start now', text: '<i>“Park Range 1 for 2 hours”</i> uses the mowers’ <b>own pause</b>. They restart by themselves, so nothing has to be put back.' },
     { view: 'map', target: ['.main svg', '.main'], title: 'Map', text: 'All your maps with mowers, base stations, no-go areas and zone names. Stuck spots show as red circles.' },
+    { view: 'map', target: ['[data-sendme]', '.main'], title: '🔧 Maintenance points & 📍 send to me', text: 'Open a map and tap <b>+ Add a point</b> to drop a pin where mowers go for blade changes or a wash. Then any mower on that map can be sent there, or to <b>you</b>, using your phone’s location.' },
     { view: 'issues', target: ['.trkmap', '#trkMap', '.main h2'], title: 'Issues & stuck tracker', text: 'Every stuck event, pinned where it happened. Log the cause, mark a spot fixed, and Fleet+ tells you if it comes back. It fills up from the day you install.' },
     { view: 'schedule', target: ['.main .card', '.main'], title: 'Week', text: 'Every mower’s week on one screen, with your orders on top: parks in amber, mows in blue.' },
     { view: 'care', target: ['[data-svcopen]', '.main .card', '.main'], title: 'Maintenance log', text: 'Blade hours left, last blade change, and a service log for each mower (blades, wheels, repairs) with a CSV.' },
@@ -2448,7 +2672,7 @@
     window.open('https://github.com/slipnsliders/fleet-plus/issues/new?labels=bug&title=' + encodeURIComponent('Bug: ') + '&body=' + encodeURIComponent(body), '_blank');
   }
   function backupCode() {
-    const data = { v: 1, at: new Date().toISOString(), from: VERSION, orders: S.orders, templates: S.templates || [], history: S.history || [], notes: S.notes || {}, features: S.features || {}, author: S.author, zoneAliases: S.zoneAliases || {}, zoneLabels: S.zoneLabels || {}, issueLog: S.issueLog || {}, spotFixes: S.spotFixes || [], service: S.service || {} };
+    const data = { v: 1, at: new Date().toISOString(), from: VERSION, orders: S.orders, templates: S.templates || [], history: S.history || [], notes: S.notes || {}, features: S.features || {}, author: S.author, zoneAliases: S.zoneAliases || {}, zoneLabels: S.zoneLabels || {}, issueLog: S.issueLog || {}, spotFixes: S.spotFixes || [], service: S.service || {}, mpoints: S.mpoints || {} };
     return 'FP1:' + btoa(unescape(encodeURIComponent(JSON.stringify(data))));
   }
   function openBackup() {
@@ -2472,6 +2696,7 @@
       S.zoneLabels = Object.assign({}, data.zoneLabels || {}, S.zoneLabels || {});
       S.issueLog = Object.assign({}, data.issueLog || {}, S.issueLog || {});
       { const have = new Set((S.spotFixes || []).map((f) => f.id)); S.spotFixes = (S.spotFixes || []).concat((data.spotFixes || []).filter((f) => !have.has(f.id))); }
+      { const mp = Object.assign({}, S.mpoints || {}); Object.entries(data.mpoints || {}).forEach(([k, list]) => { const have = new Set((mp[k] || []).map((x) => x.id)); mp[k] = (mp[k] || []).concat(list.filter((x) => !have.has(x.id))); }); S.mpoints = mp; }
       { const sv = Object.assign({}, S.service || {}); Object.entries(data.service || {}).forEach(([u, list]) => { const have = new Set((sv[u] || []).map((x) => x.id)); sv[u] = (sv[u] || []).concat(list.filter((x) => !have.has(x.id))); }); S.service = sv; }
       Object.entries(data.notes || {}).forEach(([u, list]) => { const have = new Set((S.notes[u] || []).map((n) => n.id)); S.notes[u] = [...(S.notes[u] || []), ...list.filter((n) => !have.has(n.id))]; });
       await persist();
@@ -2498,6 +2723,7 @@
       C2('map', '🗺 Fleet map', '', 'All maps with mowers and stuck spots'),
       C2('orders', parks ? `📋 Orders <span class="sub">${parks} running</span>` : '📋 Park or mow…', '', parks ? `${parks} order(s) running now` : 'Make a park, mow or irrigation order'),
       C2('say', '🎤 Say an order', '', 'Speak it: “park all mowers 3-6am tonight for irrigation”'),
+      ...(isPhone() ? [C2('sendme', '📍 Send a mower to me', '', 'Uses your phone’s location; the nearest mower drives to you')] : []),
       C2('issues', errs.length ? `⚠ ${errs.length} mower${errs.length > 1 ? 's' : ''} need${errs.length > 1 ? '' : 's'} help` : '✓ No mower problems', errs.length ? 'bad' : '', 'Issues and the stuck tracker'),
       C2('overview', 'Open Fleet+', 'primary', 'Everything: overview, scheduler, map, issues')];
     const phoneDock = isPhone();
@@ -2608,6 +2834,21 @@
     on('[data-mower]', 'click', (el, e) => { e.stopPropagation(); drawer = el.dataset.mower; render(); });
     on('#closeDrawer', 'click', () => { drawer = null; render(); });
     on('[data-showmap]', 'click', (el) => { mapFocus = el.dataset.showmap; clusterFocus = null; go('map'); });
+    on('[data-svgmap]', 'click', (el, e) => mapClick(el, e));
+    on('[data-mpadd]', 'click', (el) => { mpPlace = mpPlace === el.dataset.mpadd ? null : el.dataset.mpadd; mpPending = null; render(); });
+    on('#mpSave', 'click', () => mpSave());
+    on('#mpName', 'input', (el) => { mpPending.name = el.value; });
+    on('#mpName', 'keydown', (el, e) => { if (e.key === 'Enter') mpSave(); });
+    on('#mpCancel', 'click', () => { mpPending = null; render(); });
+    on('[data-mpdel]', 'click', (el) => { const [k, id] = el.dataset.mpdel.split('~'); const q = mpointsFor(k).find((x) => x.id === id); if (!q || !confirm(`Delete the maintenance point “${q.name}”?`)) return; S.mpoints[k] = S.mpoints[k].filter((x) => x.id !== id); persist(); render(); });
+    on('[data-mpren]', 'click', (el) => { const [k, id] = el.dataset.mpren.split('~'); const q = mpointsFor(k).find((x) => x.id === id); if (!q) return; const n = prompt('New name for this maintenance point', q.name); if (n && n.trim()) { q.name = n.trim(); persist(); render(); } });
+    on('[data-sendpt]', 'click', (el, e) => { e.stopPropagation(); const [k, pid, u] = el.dataset.sendpt.split('~'); const ref = pointRef(k, pid); if (!ref) return; drawer = null; openSend(Object.assign(ref, { mower: u || null })); });
+    on('[data-sendme]', 'click', (el, e) => { e.stopPropagation(); const [k, u] = el.dataset.sendme.split('~'); sendToMe(k, u); });
+    on('#sendMower', 'change', (el) => { modal.send.mower = el.value; modal.html = sendHtml(modal.send); render(); });
+    on('#sendGo', 'click', () => doSend(false));
+    on('#sendTry', 'click', (el, e) => { e.preventDefault(); doSend(true); });
+    on('#sendRelocate', 'click', (el, e) => { e.preventDefault(); const o = modal.send; sendToMe(o.map.key, o.mower); });
+    on('#sendRelocate2', 'click', () => { const o = modal.send; sendToMe(o.map.key, o.mower); });
     on('[data-mapfocus]', 'click', (el) => { mapFocus = el.dataset.mapfocus; clusterFocus = null; render(); });
     on('[data-cluster]', 'click', (el, e) => { e.preventDefault(); clusterFocus = Number(el.dataset.cluster); render(); });
     on('[data-gocluster]', 'click', (el) => { const c = C.clusterStuck((S.history || []).filter((e) => !S.scopeOwner || String(e.o) === String(S.scopeOwner)), fleet, { stuckOnly: !issuesAll })[Number(el.dataset.gocluster)]; const all = C.clusterStuck(S.history, fleet); clusterFocus = all.findIndex((x) => x.map === c.map && x.center[0] === c.center[0]); mapFocus = c.map; go('map'); });

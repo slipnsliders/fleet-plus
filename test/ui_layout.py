@@ -58,7 +58,7 @@ async def main():
       chips=await js("return [...R.querySelectorAll('#fab [data-fgo]')].map(b=>b.dataset.fgo+':'+b.textContent.trim())")
       if label=='phone': chips=['min:hide']+[c for c in chips if not c.startswith('menu:')]
       print(label,'chips',chips)
-      assert [c.split(':')[0] for c in chips]==['min','schedule','map','orders','say','issues','overview'], chips
+      assert [c.split(':')[0] for c in chips]==['min','schedule','map','orders','say']+(['sendme'] if label=='phone' else [])+['issues','overview'], chips
       assert 'issues:⚠ 1 mower needs help' in chips, chips
       assert 'say:🎤 Say an order' in chips and 'overview:Open Fleet+' in chips
       await pg.screenshot(path=f'test/demo/16-{label}-kress-chips.png')

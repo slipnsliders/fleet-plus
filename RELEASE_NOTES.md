@@ -1,5 +1,12 @@
 # Fleet+ release notes
 
+## 0.12.0 — 2026-12-01 (beta): maintenance points + send to me
+- **🔧 Maintenance points** per map. Map → open a map → **+ Add a point** → tap the spot → name it (Shop, Wash pad, #5 tee hose bib). Fleet+ checks the spot is reachable: mowers only drive inside mapped zones and never into no-go areas, so a spot on a cart path or in a no-go moves to the nearest mowable spot (shown in metres). Rename / delete; included in backups. Maintenance points mapped in the Kress app (marker type 5) show alongside, read-only.
+- **Send a mower** to a point: pick the mower (best first: online, Go-To on, closest), see the spot on a small map, send. Mower drawer has **🔧 Send it somewhere** buttons; Overview shows **🔧 Due for maintenance** (blade life ≤10 h) with one-tap Send.
+- **📍 Send a mower to me:** phone location → the map you're on → the nearest reachable spot → the closest mower. Warns when the location is rough (±15 m+) or you're away from any mowing area. In the phone pill on Kress pages and on the Map screen.
+- **How it sends:** Kress's own Go-To over the mower link, exactly as the Kress portal does: `{cmd: 119, rtk: {goto: [lat, lng]}}` for a spot, `{cmd: 122, gotom: {type: 5, id}}` for a Kress maintenance point. The mower plans its own route on its map, over the paths Kress mapped between zones. A mower can't travel to another map, so each map needs its own point.
+- **Firmware gate:** the Kress portal only offers Go-To on mowers whose Kress features list includes `goto`. Fleet+ does the same: other mowers show “Kress hasn’t switched on Go-To yet”, and Send lights up by itself when a firmware update adds it. A **try anyway** link (with a confirm) is there for testing while watching the mower.
+
 ## 0.11.4 — 2026-12-01 (beta): obvious updates
 - **🔄 Update available** bar in Fleet+ whenever GitHub has a newer version (checked every 3 hours, or on demand). **Update now**: on a computer, runs the built-in updater and offers a one-click reload. On iPhone/iPad and Android, opens the update and shows the exact taps (Userscripts → Install, or Tampermonkey → Update), with “I installed it: reload”.
 - ⚙ **Settings** shows *Update available: X* or *✓ Up to date (latest is X)*, plus **🔄 Check for updates**.

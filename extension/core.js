@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.11.4';
+  const VERSION = '0.12.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -509,6 +509,7 @@
       slots: ((cfg.sc && cfg.sc.slots) || []).map(fromDeviceSlot),
       slotSource: 'device',
       zones: ((cfg.rtk && cfg.rtk.zs) || []).map((z) => ({ id: z.id, name: null, heightMm: z.cfg && z.cfg.modules && z.cfg.modules.EA && z.cfg.modules.EA.h })),
+      caps: Array.isArray(p.capabilities) ? p.capabilities.slice() : [],
       map: null,
     }, extra);
   }
@@ -807,6 +808,40 @@
     const confirmed = echoed != null && (mins === 0 ? echoed === 0 : echoed > 0 && Math.abs(echoed - mins) <= 3);
     return { mower: mower.name, uuid: mower.uuid, minutes: mins, acked: r.acked, echoed, confirmed };
   }
+  // ---------- Go-To: send a mower to a spot (maintenance point, "send to me") ----------
+  // Kress portal: { cmd: 119 (GoTo), rtk: { goto: [lat, lng] } } and { cmd: 122 (GoToMarker), gotom: { type, id } }.
+  // The portal only offers these on mowers whose Kress capabilities include "goto"; the mower plans its own route on its map.
+  const CMD = { home: 3, goTo: 119, goToMarker: 122 };
+  const MARKER_TYPE = { base_station: 1, recovery_point: 2, magnetic_strip: 3, ball_drop_point: 4, maintenance_point: 5 };
+  const canGoTo = (m) => !!(m && Array.isArray(m.caps) && m.caps.includes('goto'));
+  async function mowerLink(api, mower) {
+    const cfgs = await api.post(`/users/${mower.owner}/locations/${mower.location}/mqtt`);
+    const list = Array.isArray(cfgs) ? cfgs : (cfgs && cfgs.data) || [];
+    const cfg = list.find((c) => c.items && c.items[mower.uuid]);
+    if (!cfg) throw new Error(`Kress didn’t give a link for ${mower.name}.`);
+    return cfg;
+  }
+  /** Send one command to a mower and wait for its next status report. */
+  async function sendMowerCommand(api, mower, body, opts = {}) {
+    const cfg = await mowerLink(api, mower);
+    msgSeq = msgSeq >= 65535 ? 1024 : msgSeq + 1;
+    const message = Object.assign({ id: msgSeq, uuid: mower.uuid, tm: new Date().toISOString().slice(0, 19) + 'Z' }, body);
+    const r = await mqttCommand(cfg, cfg.items[mower.uuid], message, Object.assign({ accept: (m) => m && m.dat }, opts));
+    const dat = r.reply && r.reply.dat;
+    return { mower: mower.name, uuid: mower.uuid, acked: r.acked, status: dat ? dat.ls : null, error: dat ? dat.le : null };
+  }
+  /** Send a mower to [lat, lng] (it must be inside its map's mowing area). */
+  function goToMower(api, mower, pt, opts = {}) {
+    if (!Array.isArray(pt) || pt.length < 2 || !isFinite(pt[0]) || !isFinite(pt[1])) return Promise.reject(new Error('No spot to send it to.'));
+    return sendMowerCommand(api, mower, { cmd: CMD.goTo, rtk: { goto: [Number(Number(pt[0]).toFixed(8)), Number(Number(pt[1]).toFixed(8))] } }, opts);
+  }
+  /** Send a mower to a marker Kress has on the map (a maintenance point mapped in the Kress app). */
+  function goToMarker(api, mower, marker, opts = {}) {
+    const type = typeof marker.type === 'number' ? marker.type : MARKER_TYPE[marker.type];
+    if (!type || marker.id == null) return Promise.reject(new Error('Unknown map marker.'));
+    return sendMowerCommand(api, mower, { cmd: CMD.goToMarker, gotom: { type, id: Number(marker.id) } }, opts);
+  }
+
   /** Can this park be done with the mowers' own timed pause (no schedule edit, nothing to restore)? */
   function pausePlan(order, fleet, now = new Date()) {
     if (!order || order.action !== 'park' || order.repeat) return { ok: false, why: 'Only one-off parks can use the mowers’ own pause.' };
@@ -842,6 +877,7 @@
       boundaries, zones,
       exclusions: (L.exclusions || []).filter((e) => e.enabled !== false).map((e) => ({ id: e.id, name: e.name, rings: rings(e.contours) })),
       stations: (L.markers || []).filter((m) => m.type === 'base_station' && Array.isArray(m.record)).map((m) => ({ id: m.id, pos: m.record })),
+      markers: (L.markers || []).filter((m) => m.type !== 'base_station' && Array.isArray(m.record)).map((m) => ({ id: m.id, type: m.type, name: m.name || null, pos: m.record })),
     };
   }
 
@@ -934,6 +970,57 @@
     let best = null; let bd = Infinity;
     for (const x of map.zones) for (const r of x.rings) for (let i = 0; i < r.outer.length; i += 4) { const d = distM(pt, r.outer[i]); if (d < bd) { bd = d; best = x; } }
     return best ? `edge of ${best.name}` : null;
+  }
+
+  // ---------- reachability: mowers only drive inside their map's mowing zones ----------
+  /** Closest point to p on segment a–b (lat/lng, fine at golf-course scale). */
+  function nearestOnSeg(p, a, b) {
+    const k = Math.cos(p[0] * Math.PI / 180); const ax = a[1] * k; const ay = a[0]; const bx = b[1] * k; const by = b[0]; const px = p[1] * k; const py = p[0];
+    const dx = bx - ax; const dy = by - ay; const L = dx * dx + dy * dy; let t = L ? ((px - ax) * dx + (py - ay) * dy) / L : 0; t = Math.max(0, Math.min(1, t));
+    return [ay + t * dy, (ax + t * dx) / k];
+  }
+  const centroidOf = (ring) => { let a = 0; let b = 0; ring.forEach((q) => { a += q[0]; b += q[1]; }); return [a / ring.length, b / ring.length]; };
+  /** Step `m` metres from p toward q. */
+  function stepToward(p, q, m) { const d = distM(p, q); if (!d) return p; const t = Math.min(1, m / d); return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]; }
+  const inNoGo = (map, pt) => map.exclusions.some((x) => inShape(pt, x.rings));
+  /**
+   * Where a mower on this map can actually get to near `pt`.
+   * → { ok, pt, zone, movedM, inside } — inside = the spot itself is mowable; otherwise pt is the nearest mowable spot (a couple of metres in from the edge).
+   */
+  function reachablePoint(map, pt, maxMoveM = 150) {
+    if (!map || !pt) return { ok: false, why: 'No map.' };
+    const zIn = map.zones.find((z) => inShape(pt, z.rings));
+    if (zIn && !inNoGo(map, pt)) return { ok: true, pt, zone: zIn, movedM: 0, inside: true };
+    let best = null; let bd = Infinity;
+    for (const z of map.zones) for (const r of z.rings) {
+      const ring = r.outer; if (ring.length < 3) continue;
+      const step = ring.length > 2000 ? 3 : 1;
+      for (let i = 0; i < ring.length; i += step) { const a = ring[i]; const b = ring[(i + step) % ring.length]; const q = nearestOnSeg(pt, a, b); const d = distM(pt, q); if (d < bd) { bd = d; best = { q, z, r }; } }
+    }
+    if (!best || bd > maxMoveM) return { ok: false, why: best ? `The nearest mowing area is ${Math.round(bd)} m away.` : 'This map has no mowing zones.', movedM: best ? bd : null };
+    // Nudge in from the edge until the point is inside the zone and out of no-go areas
+    const c = centroidOf(best.r.outer); let q = best.q;
+    for (let m = 1.5; m <= 12; m += 1.5) { const t = stepToward(best.q, c, m); if (inShape(t, best.z.rings) && !inNoGo(map, t)) { q = t; break; } }
+    if (!inShape(q, best.z.rings) || inNoGo(map, q)) return { ok: false, why: 'Couldn’t find a mowable spot near there.' };
+    return { ok: true, pt: q, zone: best.z, movedM: distM(pt, q), inside: false };
+  }
+  /** Which active map covers this spot (or comes closest)? */
+  function mapForPoint(fleet, pt, maxMoveM = 150) {
+    let best = null;
+    for (const mp of Object.values(fleet.maps || {})) { const r = reachablePoint(mp, pt, maxMoveM); if (r.ok && (!best || r.movedM < best.r.movedM)) best = { map: mp, r }; }
+    return best;
+  }
+  /** Mowers that can be sent to pt on this map, best first: online, Go-To capable, not mid-error, closest. */
+  function rankMowersFor(fleet, mapKey, pt) {
+    return (fleet.mowers || []).filter((m) => m.map === mapKey).map((m) => ({ m, d: m.gps ? distM(m.gps, pt) : Infinity }))
+      .sort((a, b) => (b.m.online - a.m.online) || (canGoTo(b.m) - canGoTo(a.m)) || (!!a.m.errorCode - !!b.m.errorCode) || (a.d - b.d)).map((x) => Object.assign({ distM: x.d }, x));
+  }
+  /** Mowers due for a blade change (or close to it). */
+  function maintenanceDue(m, warnHrs = 10) {
+    if (!m || m.bladeLeftHrs == null) return null;
+    if (m.bladeLeftHrs <= 0) return { level: 'due', text: 'Blade life used up' };
+    if (m.bladeLeftHrs <= warnHrs) return { level: 'soon', text: `Blade change in ~${m.bladeLeftHrs} h` };
+    return null;
   }
 
   // ---------- weather ----------
@@ -1135,6 +1222,11 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.12.0': [
+      '🔧 <b>Maintenance points.</b> On the Map, open a map and tap <b>+ Add a point</b>, then tap where mowers should go for a blade change or a wash (shop apron, wash pad, hose bib). Fleet+ checks a mower can actually reach it and moves it to the nearest mowable spot if not. Points you mapped in the Kress app show too.',
+      '📍 <b>Send a mower to me.</b> Uses your phone’s location: Fleet+ picks the closest mower on that map and sends it to where you’re standing (or the nearest spot it can reach). On Kress pages it’s in the phone pill’s shortcuts.',
+      '🚜 Sending uses Kress’s own Go-To, the same command the Kress portal sends. The mower finds its own way across its map. Kress only switches Go-To on for mowers with newer firmware; until then Fleet+ says so and Send lights up by itself when Kress adds it. Mowers due a blade change show on Overview with one-tap Send buttons.',
+    ],
     '0.11.4': [
       '🔄 <b>Updating is now obvious.</b> When a new Fleet+ is out you’ll see a green “Update available” bar with an <b>Update now</b> button (and ↑ on the phone pill). On a computer it updates in place; on a phone it opens the update and shows exactly which buttons to tap. ⚙ Settings shows your version, the latest one, and 🔄 Check for updates.',
     ],
@@ -1201,6 +1293,7 @@
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
     makeApi, pauseMower, pausePlan, mqttCommand, mqttUsername, MAX_PAUSE_MIN, loadFleet, zoneIdsFor, mowersForMow, parseZoneName, conventionName, normalizeSpoken, resolveZones, describeZone, AREA_WORDS, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
     recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,
+    CMD, MARKER_TYPE, canGoTo, sendMowerCommand, goToMower, goToMarker, reachablePoint, mapForPoint, rankMowersFor, maintenanceDue,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   else G.FleetPlusCore = core;

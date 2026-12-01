@@ -81,7 +81,8 @@ def live(u):
     if u in ('R1', 'F7', 'B12'): pos = [pos[0] + random.uniform(-20, 20) * M_LAT, pos[1] + random.uniform(-20, 20) * M_LNG]
     seen = NOW - datetime.timedelta(minutes=random.randint(1, 9)) if online else NOW - datetime.timedelta(days=3, hours=4)
     st = {"cfg": {"sc": {"slots": []}}, "dat": {"tm": iso(seen), "ls": ls, "le": le, "bt": {"p": bt, "nr": cyc, "c": 1 if ls == 1 and bt < 100 else 0}, "st": {"b": blade * 60, "wt": wh * 60, "d": wh * 1600}, "fw": "1.4.2+5 - 3.41.0+12"}}
-    return {"product_item": {"uuid": u, "serial_number": "2025%08d" % (abs(hash(u)) % 10**8), "product": {"code": model, "specifications": {"consumable_replacements": [{"consumable": "blade", "counter": "global", "value": 486000}]}}, "preferences": {"name": n, "timezone": "America/Boise"}},
+    caps = ["maps", "mqtt", "rtk"] + (["goto"] if u in ("R1", "R2", "F3", "F7", "B12", "B15") else [])
+    return {"product_item": {"uuid": u, "capabilities": caps, "serial_number": "2025%08d" % (abs(hash(u)) % 10**8), "product": {"code": model, "specifications": {"consumable_replacements": [{"consumable": "blade", "counter": "global", "value": 486000}]}}, "preferences": {"name": n, "timezone": "America/Boise"}},
             "online": online, "status": {"state": json.dumps(st)}, "counters": {"blade_work_time": blade * 3600, "mower_work_time": wh * 3600, "distance_covered": wh * 1600 * 1000},
             "position": {"timestamp": iso(seen), "position": pos}}
 
@@ -138,7 +139,10 @@ SERVICE = {
   "B12": [{"id": "s4", "type": "Firmware update", "at": dago(11), "hrs": None, "note": "Updated from Kress app", "by": "Benton Hodges", "n": "Hole 12"},
           {"id": "s5", "type": "Blade change", "at": dago(30), "hrs": 845.0, "note": "", "by": "Eugene", "n": "Hole 12"}],
 }
-STORE = {"history": hist, "orders": ORDERS, "spotFixes": SPOTFIXES, "issueLog": ISSUELOG, "service": SERVICE, "seenVersion": "0.11.4", "tourDone": True, "author": "Benton Hodges", "templates": ["Park all mowers 3-6am tonight for irrigation", "Park the Event Lawn Saturday 7am-6pm for an event"],
+MPOINTS = {"70941|11|FRONT": [{"id": "mp1", "name": "Maintenance shop", "p": pt(253, -52), "at": dago(3), "by": "Benton Hodges"}],
+           "70941|11|BACK": [{"id": "mp2", "name": "Wash pad by 15 tee", "p": zone_center('BACK', 4), "at": dago(3), "by": "Eugene"}],
+           "70941|11|RANGE": [{"id": "mp3", "name": "Range barn", "p": zone_center('RANGE', 1), "at": dago(3), "by": "Benton Hodges"}]}
+STORE = {"history": hist, "mpoints": MPOINTS, "orders": ORDERS, "spotFixes": SPOTFIXES, "issueLog": ISSUELOG, "service": SERVICE, "seenVersion": "0.12.0", "tourDone": True, "author": "Benton Hodges", "templates": ["Park all mowers 3-6am tonight for irrigation", "Park the Event Lawn Saturday 7am-6pm for an event"],
          "notes": {"F7": [{"id": "n1", "text": "Greenside bunker lip on 7: lifts mowers most early mornings. Asked crew to add a no-go buffer.", "at": iso(NOW - datetime.timedelta(days=2)), "by": "Benton Hodges", "pin": True},
                          {"id": "n2", "text": "Front right wheel scuffed, check Friday.", "at": iso(NOW - datetime.timedelta(days=1)), "by": "Eugene"}]}}
 
@@ -170,8 +174,8 @@ async def route(r):
 R = "document.querySelector('#fleetplus-host').shadowRoot"
 async def js(pg, code): return await pg.evaluate("()=>{const R=%s; %s}" % (R, code))
 
-async def boot(b, vp, path='/home', openit=True):
-    pg = await b.new_page(viewport=vp, device_scale_factor=2)
+async def boot(b, vp, path='/home', openit=True, geo=None):
+    pg = await b.new_page(viewport=vp, device_scale_factor=2, **({'geolocation': geo, 'permissions': ['geolocation']} if geo else {}))
     pg.on('pageerror', lambda e: print('PAGE ERROR', e))
     await pg.route('**/*', route)
     await pg.add_init_script("""
@@ -269,6 +273,14 @@ async def main():
         await js(pg, "const r=[...R.querySelectorAll('.mrow[data-mower]')].find(x=>x.textContent.includes('Hole 7')); r.click()"); await pg.wait_for_timeout(300)
         await pg.screenshot(path=f'{out}/08-desktop-mower-panel.png')
         await js(pg, "R.querySelector('#closeDrawer').click()")
+        # maintenance points + send
+        await nav(pg, 'map'); await js(pg, "R.querySelector('[data-mapfocus=\"70941|11|FRONT\"]').click()"); await pg.wait_for_timeout(300)
+        await js(pg, "R.querySelector('#mpBox').scrollIntoView({block:'end'})"); await pg.wait_for_timeout(200)
+        await pg.screenshot(path=f'{out}/19-desktop-maintenance-points.png')
+        await js(pg, "R.querySelector('[data-sendpt^=\"70941|11|FRONT~mp1\"]').click()"); await pg.wait_for_timeout(400)
+        await pg.screenshot(path=f'{out}/19b-desktop-send-to-point.png')
+        print('send modal:', await js(pg, "return R.querySelector('.modal').innerText.split('\\n').slice(0,4).join(' / ')"))
+        await js(pg, "R.querySelector('#closeModal').click()"); await pg.wait_for_timeout(200)
         await nav(pg, 'settings'); await js(pg, "R.querySelector('[data-tool=health]').click()"); await pg.wait_for_timeout(1500)
         await pg.screenshot(path=f'{out}/09-desktop-health-check.png')
         pg2 = await boot(b, D, path='/users/70941/devices', openit=False)
@@ -286,8 +298,13 @@ async def main():
         await ph.screenshot(path=f'{out}/14-phone-scheduler.png')
         print('phone voice →', await js(ph, "return R.querySelector('#cmd').value"))
         await nav(ph, 'more'); await nav(ph, 'schedule'); await ph.screenshot(path=f'{out}/15-phone-schedule.png')
+        c5 = zone_center('FRONT', 1); geo = {'latitude': c5[0] + 8 * M_LAT, 'longitude': c5[1] + 30 * M_LNG, 'accuracy': 5}
+        ph2 = await boot(b, P, geo=geo)
+        await nav(ph2, 'map'); await js(ph2, "R.querySelector('[data-sendme]').click()"); await ph2.wait_for_timeout(1500)
+        await ph2.screenshot(path=f'{out}/19c-phone-send-to-me.png')
+        print('send to me:', await js(ph2, "const m=R.querySelector('.modal'); return m? m.innerText.split('\\n').slice(0,5).join(' / ') : R.querySelector('.main').innerText.slice(0,200)"))
         # click-through tour, desktop and phone
-        TOUR_SHOTS = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11]
+        TOUR_SHOTS = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12]
         for page, tag in [(pg, 'desktop'), (ph, 'phone')]:
             await js(page, "R.querySelector('#closeModal') && R.querySelector('#closeModal').click()")
             await nav(page, 'settings')

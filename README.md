@@ -18,6 +18,7 @@
 | 📍 **Stuck tracker** | Every stuck event pinned where it happened. Log the cause, mark a spot fixed, see if it comes back. *“Hole 7: 7× stuck at the greenside bunker, mostly early morning.”* CSV and Google Earth export. |
 | ▦ **Week schedule** | Every mower on every map, with park orders on top. |
 | 🌤 **Weather** | Frost and heavy-rain warnings with one-tap park suggestions. |
+| 🔧 **Maintenance points · 📍 Send to me** | Drop a pin on any map (shop, wash pad) and send a mower there, or send the closest mower to where you're standing with your phone. Uses Kress's own Go-To; the mower routes itself on its map. Needs Kress to have Go-To switched on for that mower's firmware. |
 | 🔧 **Maintenance log** | Blade hours left, last blade change, and a service log per mower (blades, wheels, repairs, washes) with a CSV. |
 | ☷ **Dealers** | A Customers page with every customer fleet, worst first. |
 

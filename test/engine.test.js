@@ -398,7 +398,7 @@ console.log('midnight ok');
       else if (type === 3) {
         const [topic, off] = str(0); const pid = [body[off], body[off + 1]]; this.pubTopic = topic; this.msg = JSON.parse(new TextDecoder().decode(body.slice(off + 2)));
         reply([0x40, 2, ...pid]);
-        const state = new TextEncoder().encode(JSON.stringify({ cfg: { sc: { enabled: 1, paused: this.msg.sc.paused - 1 } }, dat: { ls: 1 } }));
+        const state = new TextEncoder().encode(JSON.stringify(this.msg.sc ? { cfg: { sc: { enabled: 1, paused: this.msg.sc.paused - 1 } }, dat: { ls: 1 } } : { dat: { ls: 12, le: 0 } }));
         const t = new TextEncoder().encode(this.sub); const bodyOut = [t.length >> 8, t.length & 255, ...t, ...state];
         const lenB = []; let n = bodyOut.length; do { let d = n % 128; n = Math.floor(n / 128); if (n > 0) d |= 128; lenB.push(d); } while (n > 0);
         setTimeout(() => this.onmessage({ data: new Uint8Array([0x30, ...lenB, ...bodyOut]).buffer }), 5);
@@ -415,6 +415,14 @@ console.log('midnight ok');
   assert.equal(r.acked, true); assert.equal(r.echoed, 239); assert.equal(r.confirmed, true);
   await assert.rejects(C.pauseMower(api, M('Hole 9'), 60, { WebSocket: WS2 }), /didn’t give a link/);
   console.log('mower pause ok');
+  // Go-To: same link, Kress portal message shapes
+  const g1 = await C.goToMower(api, M('Hole 5'), [43.8245678912, -111.2883071], { WebSocket: WS2 });
+  assert.equal(lastWS.msg.cmd, 119); assert.deepEqual(lastWS.msg.rtk, { goto: [43.82456789, -111.2883071] }); assert.equal(lastWS.msg.uuid, 'u-Hole 5');
+  assert.equal(g1.acked, true); assert.equal(g1.status, 12);
+  await C.goToMarker(api, M('Hole 5'), { type: 'maintenance_point', id: 3 }, { WebSocket: WS2 });
+  assert.equal(lastWS.msg.cmd, 122); assert.deepEqual(lastWS.msg.gotom, { type: 5, id: 3 });
+  await assert.rejects(C.goToMower(api, M('Hole 5'), null, { WebSocket: WS2 }), /No spot/);
+  console.log('go-to ok');
 })().catch((e) => { console.error(e); process.exit(1); });
 
 // ---- "for N hours" with no time starts now (parks too)
@@ -426,4 +434,33 @@ console.log('midnight ok');
   assert.equal((new Date(o.end) - new Date(o.start)) / 60000, 90); assert.deepEqual(o.targets.names, ['Range 1']);
   assert.ok(C.pausePlan(o, { mowers: [{ uuid: 'r1', name: 'Range 1', online: true, owner: 1, location: 2 }] }, now).ok);
   console.log('park for N hours ok');
+})();
+
+// ---- maintenance points: reachability, map for a spot, mower ranking
+(() => {
+  // 100 m x 100 m square zone, with a no-go square in its middle; a second map far away
+  const sq = (la, ln, d) => [[la, ln], [la + d, ln], [la + d, ln + d * 1.38], [la, ln + d * 1.38], [la, ln]];
+  const z = { id: 1, name: '05 Rough L', rings: [{ outer: sq(43.8, -111.3, 0.0009), holes: [] }] };
+  const ex = { id: 9, name: 'pond', rings: [{ outer: sq(43.8004, -111.2994, 0.0001), holes: [] }] };
+  const mapA = { key: 'A', zones: [z], exclusions: [ex], boundaries: [], stations: [], markers: [] };
+  const mapB = { key: 'B', zones: [{ id: 2, name: 'Range', rings: [{ outer: sq(43.9, -111.3, 0.0009), holes: [] }] }], exclusions: [], boundaries: [], stations: [], markers: [] };
+  let r = C.reachablePoint(mapA, [43.8002, -111.2998]); assert.ok(r.ok && r.inside && r.movedM === 0);
+  r = C.reachablePoint(mapA, [43.79995, -111.2995]); // ~5.5 m south of the zone
+  assert.ok(r.ok && !r.inside); assert.ok(r.movedM > 4 && r.movedM < 15, 'moved ' + r.movedM); assert.ok(C.inShape(r.pt, z.rings));
+  r = C.reachablePoint(mapA, [43.80045, -111.29935]); // inside the no-go
+  assert.ok(r.ok && !r.inside); assert.ok(!C.inShape(r.pt, ex.rings));
+  r = C.reachablePoint(mapA, [43.81, -111.3]); assert.equal(r.ok, false); assert.match(r.why, /m away/);
+  const fl = { maps: { A: mapA, B: mapB }, mowers: [
+    { uuid: 'a1', name: 'Far', map: 'A', online: true, caps: ['goto'], gps: [43.8008, -111.2988] },
+    { uuid: 'a2', name: 'Near', map: 'A', online: true, caps: ['goto'], gps: [43.8001, -111.2999] },
+    { uuid: 'a3', name: 'Off', map: 'A', online: false, caps: ['goto'], gps: [43.8001, -111.2999] },
+    { uuid: 'a4', name: 'Old fw', map: 'A', online: true, caps: [], gps: [43.8001, -111.2999] },
+    { uuid: 'b1', name: 'Range 1', map: 'B', online: true, caps: ['goto'] }] };
+  assert.equal(C.mapForPoint(fl, [43.9004, -111.2995]).map.key, 'B');
+  assert.equal(C.mapForPoint(fl, [43.79995, -111.2995]).map.key, 'A');
+  assert.equal(C.mapForPoint(fl, [44.5, -111]), null);
+  assert.deepEqual(C.rankMowersFor(fl, 'A', [43.8001, -111.2999]).map((x) => x.m.name), ['Near', 'Far', 'Old fw', 'Off']);
+  assert.equal(C.canGoTo(fl.mowers[3]), false); assert.equal(C.canGoTo(fl.mowers[0]), true);
+  assert.equal(C.maintenanceDue({ bladeLeftHrs: 0 }).level, 'due'); assert.equal(C.maintenanceDue({ bladeLeftHrs: 6 }).level, 'soon'); assert.equal(C.maintenanceDue({ bladeLeftHrs: 60 }), null);
+  console.log('maintenance points ok');
 })();
