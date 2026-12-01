@@ -50,6 +50,11 @@ async def main():
           pill_top=await pg.evaluate(f"()=>{R}.querySelector('[data-fgo=menu]').getBoundingClientRect().top")
           vh=await pg.evaluate("innerHeight")
           assert abs(pill_top/vh - saved['y']) < 0.03, (pill_top, vh, saved)
+      # iPhone Safari: 100vh is taller than the visible screen, so the app's frame must never be sized in vh
+      css=await js("return R.querySelector('style').textContent")
+      import re as _re
+      bad=[m for m in _re.findall(r'\.(?:app\.open|app|main|side)\{[^}]*\}', css) if _re.search(r'height:\s*100vh', m)]
+      assert not bad, bad
       chips=await js("return [...R.querySelectorAll('#fab [data-fgo]')].map(b=>b.dataset.fgo+':'+b.textContent.trim())")
       if label=='phone': chips=['min:hide']+[c for c in chips if not c.startswith('menu:')]
       print(label,'chips',chips)
@@ -71,6 +76,8 @@ async def main():
           await js(f"const evt=new Event('x'); ")
           await pg.evaluate(f"()=>{{const R={R}; const btn=[...R.querySelectorAll('[data-nav=\"{v}\"]')].find(x=>x.offsetParent); if(btn) btn.click(); else {{ const m=[...R.querySelectorAll('[data-nav=\"more\"]')].find(x=>x.offsetParent); m&&m.click(); const b2=[...R.querySelectorAll('[data-nav=\"{v}\"]')].find(x=>x.offsetParent); b2&&b2.click(); }} }}")
           await pg.wait_for_timeout(300)
+          frame=await js("const a=R.querySelector('#app').getBoundingClientRect(); return [Math.round(a.top), Math.round(a.bottom), innerHeight]")
+          assert frame[0]==0 and abs(frame[1]-frame[2])<=1, ('app frame must match the visible screen', frame)
           res=await js("""const m=R.querySelector('.main'); m.scrollTop=m.scrollHeight; await new Promise(r=>setTimeout(r,120));
             const c=R.querySelector('#content'); let last=c.lastElementChild; while(last && last.lastElementChild && last.getBoundingClientRect().height>200) last=last.lastElementChild;
             const lb=(c.lastElementChild||c).getBoundingClientRect().bottom; const tabs=R.querySelector('#tabs'); const limit=tabs && tabs.offsetParent? tabs.getBoundingClientRect().top : innerHeight;

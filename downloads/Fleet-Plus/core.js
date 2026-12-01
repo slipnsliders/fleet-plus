@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.11.2';
+  const VERSION = '0.11.3';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -1135,6 +1135,9 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.11.3': [
+      '↕ Fixed: on iPhone you couldn’t scroll to the very bottom of Fleet+ screens. The bottom was hidden behind Safari’s toolbar.',
+    ],
     '0.11.2': [
       '📱 On phones, Fleet+ is now <b>one small pill</b> at the bottom left that stays clear of Kress’s own map buttons and schedule bar. Tap it for the shortcuts; <b>press and drag</b> it anywhere else, and it stays there. No more error cards over the Kress map (the pill shows the count).',
     ],

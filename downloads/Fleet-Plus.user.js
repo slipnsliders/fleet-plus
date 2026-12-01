@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fleet+ for Kress Fleet
 // @namespace    slipnsliders.fleetplus
-// @version      0.11.2
+// @version      0.11.3
 // @description  Plain-English mowing orders for Kress Fleet: park mowers for irrigation, events, aerification; edits the map schedule and puts it back when the window ends. Updates itself.
 // @match        https://fleet.kress.com/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
 // ==/UserScript==
 (function (G) {
   'use strict';
-  const VERSION = '0.11.2';
+  const VERSION = '0.11.3';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -1133,6 +1133,9 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.11.3': [
+      '↕ Fixed: on iPhone you couldn’t scroll to the very bottom of Fleet+ screens. The bottom was hidden behind Safari’s toolbar.',
+    ],
     '0.11.2': [
       '📱 On phones, Fleet+ is now <b>one small pill</b> at the bottom left that stays clear of Kress’s own map buttons and schedule bar. Tap it for the shortcuts; <b>press and drag</b> it anywhere else, and it stays there. No more error cards over the Kress map (the pill shows the count).',
     ],
@@ -1389,8 +1392,8 @@
   .fabs.phonefab .fmenu .fchip{box-shadow:none}.fabs.phonefab .fmenu .fcap{background:none;color:#6b756b;font-weight:600;padding:2px 4px}
   @media (max-width:600px){.fchip{padding:9px 13px;font-size:14px}.fabs{gap:6px;right:12px}}
   .app{position:fixed;inset:0;z-index:2147483647;background:#f3f5f2;color:#1b1f1b;display:none;font-size:14px}
-  .app.open{display:grid;grid-template-columns:220px 1fr;grid-template-rows:100%;height:100vh}
-  .side{background:#173d22;color:#dfe9e0;display:flex;flex-direction:column;padding:14px 10px;gap:2px;overflow:auto;height:100vh}
+  .app.open{display:grid;grid-template-columns:220px 1fr;grid-template-rows:100%}
+  .side{background:#173d22;color:#dfe9e0;display:flex;flex-direction:column;padding:14px 10px;gap:2px;overflow:auto;height:100%;min-height:0}
   .brand{font-size:19px;font-weight:800;color:#fff;padding:4px 10px 14px}.brand small{font-weight:400;font-size:11px;opacity:.7;margin-left:6px}
   .nav{all:unset;cursor:pointer;display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;font-size:14px}
   .nav:hover{background:rgba(255,255,255,.08)}.nav.on{background:#2f6b3e;color:#fff;font-weight:700}
@@ -1398,7 +1401,7 @@
   .side .sep{font-size:11px;text-transform:uppercase;letter-spacing:.06em;opacity:.55;padding:14px 10px 4px}
   .side .foot{margin-top:auto;font-size:12px;opacity:.75;padding:10px}
   .side .foot label{display:flex;gap:6px;align-items:center;margin-top:6px;cursor:pointer}
-  .main{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column;min-width:0;min-height:0;height:100vh;height:100dvh}.content{padding-bottom:80px}
+  .main{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column;min-width:0;min-height:0;height:100%}.content{padding-bottom:80px}
   .top{display:flex;align-items:center;gap:10px;padding:12px 20px;background:#fff;border-bottom:1px solid #e1e5df;position:sticky;top:0;z-index:2}
   .top h1{font-size:18px;margin:0;flex:1}.content{padding:18px 20px;flex:1}
   .btn{border:0;border-radius:9px;padding:9px 14px;font-size:14px;font-weight:600;cursor:pointer;background:#1f4d2b;color:#fff}
@@ -1423,7 +1426,7 @@
   h2{font-size:15px;margin:18px 0 10px}ul{margin:6px 0 0 18px;padding:0}li{margin:3px 0}
   .mrow{display:grid;grid-template-columns:14px minmax(100px,1fr) minmax(170px,1.6fr) 80px minmax(120px,1.3fr);gap:10px;align-items:center;padding:8px 4px;border-top:1px solid #f0f2ef;cursor:pointer}
   .mrow:hover{background:#f7faf6}
-  .svgwrap{background:#e9efe6;border-radius:10px;overflow:hidden}.svgwrap svg{display:block;width:100%;height:auto;max-height:72vh}
+  .svgwrap{background:#e9efe6;border-radius:10px;overflow:hidden}.svgwrap svg{display:block;width:100%;height:auto;max-height:72vh;max-height:72dvh}
   .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
   .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#556;margin:8px 0}.legend span{display:flex;align-items:center;gap:5px}
   .sched{display:grid;grid-template-columns:160px repeat(7,1fr);gap:0;font-size:12px}
@@ -2340,7 +2343,7 @@
     for (const sel of st.target || []) { const c = [...root.querySelectorAll(sel)].find((x) => x.getClientRects().length && x.offsetParent !== null); if (c) { el = c; break; } }
     if (el) el.scrollIntoView({ block: 'center' });
     const r = el ? el.getBoundingClientRect() : null; const vw = window.innerWidth; const vh = window.innerHeight; const pad = 6;
-    let spot = '<div class="tdim" style="left:0;top:0;width:100vw;height:100vh"></div>';
+    let spot = '<div class="tdim" style="inset:0"></div>';
     if (r) {
       const L = Math.max(4, r.left - pad); const T = Math.max(4, r.top - pad); const W = Math.min(vw - 8, r.width + pad * 2); const H = Math.min(vh - 8, r.height + pad * 2);
       spot = `<div class="tdim" style="left:0;top:0;width:100vw;height:${T}px"></div><div class="tdim" style="left:0;top:${T + H}px;width:100vw;height:${Math.max(0, vh - T - H)}px"></div><div class="tdim" style="left:0;top:${T}px;width:${L}px;height:${H}px"></div><div class="tdim" style="left:${L + W}px;top:${T}px;width:${Math.max(0, vw - L - W)}px;height:${H}px"></div><div class="tspot" style="left:${L}px;top:${T}px;width:${W}px;height:${H}px"></div>`;

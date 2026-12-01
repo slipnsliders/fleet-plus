@@ -1,5 +1,8 @@
 # Fleet+ release notes
 
+## 0.11.3 — 2026-12-01 (beta)
+- **iPhone scrolling fixed.** The Fleet+ screen was sized with `100vh`. On iPhone Safari that's the height with the toolbars hidden, so the bottom of every screen sat behind Safari's toolbar and you couldn't scroll to it. The frame now fills exactly the visible screen (`inset:0` and `100%` heights, no `vh`). The layout test checks that the frame matches the visible screen and that no frame rule uses `100vh`.
+
 ## 0.11.2 — 2026-12-01 (beta)
 - **Phones: Fleet+ stays out of Kress's way.** On Kress pages, phones get one small **Fleet+** pill (with a red count when a mower needs help) at the bottom left, above Kress's schedule bar and clear of its map buttons. Tap it for the labelled shortcuts (tap anywhere else to close). **Press and drag** it to move it; the spot is remembered. The shortcut list opens away from the pill, and the floating error cards no longer cover the Kress map on phones. Computers keep the full shortcut stack.
 
