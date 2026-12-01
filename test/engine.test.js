@@ -205,3 +205,119 @@ console.log('midnight ok');
   assert.equal(Object.keys(C.desiredWindows([o], fleet, new Date(2026, 10, 30, 8))).length, 1);
   console.log('tz guard ok (' + local + ')');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// ---- zone naming convention, speech cleanup, zone phrases, mow orders
+(async () => {
+  // zone names
+  const P = C.parseZoneName;
+  assert.deepEqual(P('05 Rough'), { hole: 5, area: 'Rough', part: null });
+  assert.deepEqual(P('05 Rough L'), { hole: 5, area: 'Rough', part: 'L' });
+  assert.deepEqual(P('#7 Approach'), { hole: 7, area: 'Approach', part: null });
+  assert.deepEqual(P('Hole 12 Tee Box'), { hole: 12, area: 'Tee', part: null });
+  assert.deepEqual(P('Rough 05 Right'), { hole: 5, area: 'Rough', part: 'R' });
+  assert.deepEqual(P('18-fescue'), { hole: 18, area: 'Native', part: null });
+  assert.equal(P('Backyard'), null); assert.equal(P('Target Greens'), null); assert.equal(P('Range Landing'), null);
+  assert.equal(C.conventionName({ hole: 5, area: 'Rough', part: 'L' }), '05 Rough L');
+  // speech
+  const N = C.normalizeSpoken;
+  assert.equal(N('Go mow number five rough.'), 'go mow #5 rough');
+  assert.equal(N('Park all mowers from three to six a.m. tonight for irrigation'), 'park all mowers from 3 to 6am tonight for irrigation');
+  assert.equal(N('mow hole number twelve fairway at six thirty p.m. for two hours'), 'mow #12 fairway at 6:30pm for 2 hours');
+  assert.equal(N('mow the fifth hole rough'), 'mow the hole 5 rough');
+  assert.equal(N('park oh seven approach'), 'park 07 approach');
+  assert.equal(N('mow the front nine roughs'), 'mow the front 9 roughs');
+  // zone list across two maps; ids repeat between maps
+  const Z = (map, id, name, aliases) => ({ map, mapName: map, id, name, conv: P(name), aliases: aliases || [] });
+  const zl = [Z('F', 1, '05 Rough L'), Z('F', 2, '05 Rough R'), Z('F', 3, '05 Fairway'), Z('F', 4, '06 Rough'), Z('F', 5, '07 Approach'),
+    Z('B', 1, '12 Rough'), Z('B', 2, '12 Fairway'), Z('B', 3, '15 Tee'), Z('R', 1, 'Range Landing'), Z('R', 2, 'Target Greens'), Z('R', 3, 'Backyard', ['big lawn'])];
+  const R = (s) => C.resolveZones(N(s), zl).refs.map((r) => r.map + r.id).sort().join(',');
+  assert.equal(R('go mow #5 rough'), 'F1,F2');
+  assert.equal(R('mow 5 rough left'), 'F1');
+  assert.equal(R('mow number five rough'), 'F1,F2');
+  assert.equal(R('mow the rough on 5'), 'F1,F2');
+  assert.equal(R('mow 5 and 6 rough'), 'F1,F2,F4');
+  assert.equal(R('mow holes 5-6 roughs'), 'F1,F2,F4');
+  assert.equal(R('mow the back nine roughs'), 'B1');
+  assert.equal(R('mow the front nine'), 'F1,F2,F3,F4,F5');
+  assert.equal(R('park hole 12'), 'B1,B2');
+  assert.equal(R('park all the roughs'), 'B1,F1,F2,F4');
+  assert.equal(R('park the target greens'), 'R2'); // landmark, not every "green"
+  assert.equal(R('mow the big lawn'), 'R3'); // nickname
+  assert.equal(R('park 7 approach saturday 8am-2pm'), 'F5');
+  assert.ok(/No zone named like “09 Rough”/.test(C.resolveZones(N('mow #9 rough'), zl).missing));
+  // parse: action, zones, default timing
+  const now = new Date(2026, 10, 30, 9, 37);
+  const ctx = { names: ['Range 2', 'Hole 7'], zoneList: zl };
+  let o = C.parseOrder('Go mow number five rough', now, ctx);
+  assert.equal(o.action, 'mow'); assert.equal(o.targets.zoneRefs.length, 2); assert.equal(o.targets.zoneLabel, '#5 Rough');
+  assert.equal(C.fmtWindow(new Date(o.start), new Date(o.end)), 'Mon, Nov 30 9:30am–11:30am');
+  assert.equal(C.orderSummary(o), 'MOW #5 Rough · Mon, Nov 30 9:30am–11:30am');
+  o = C.parseOrder('mow #12 fairway tonight 8-11pm', now, ctx);
+  assert.equal(C.fmtWindow(new Date(o.start), new Date(o.end)), 'Mon, Nov 30 8pm–11pm');
+  o = C.parseOrder('mow 5 rough for 3 hours', now, ctx); assert.equal((new Date(o.end) - new Date(o.start)) / 3600000, 3);
+  o = C.parseOrder('send Range 2 to mow the target greens until noon', now, ctx);
+  assert.equal(o.action, 'mow'); assert.deepEqual(o.targets.names, ['Range 2']); assert.equal(C.fmtWindow(new Date(o.start), new Date(o.end)), 'Mon, Nov 30 9:37am–12pm');
+  o = C.parseOrder('park Hole 7 tonight 3-6am for irrigation', now, ctx); // the mower named "Hole 7", not hole 7's zones
+  assert.equal(o.action, 'park'); assert.deepEqual(o.targets.names, ['Hole 7']); assert.ok(!o.targets.zoneRefs);
+  o = C.parseOrder('send all mowers home', now, ctx); assert.equal(o.action, 'park');
+  o = C.parseOrder('mow the back nine roughs every Tuesday 6-9am', now, ctx); assert.equal(o.action, 'mow'); assert.deepEqual(o.repeat.days, [2]);
+  // mow engine: Range map, R2 normally mows zones 2 (Target Greens) 7pm-4am; send it there now; a park wins over the mow
+  const slot = (day, h, dur, zones, pi) => ({ enabled: true, product_item: pi, day, starts_at: h * 3600, duration: dur * 3600, zones, zones_type: 'mowing', operations: [1], zones_ordered: false, border_cut: false });
+  const base = { exclude_nights: false, temperature_threshold_low: null, slots: [slot(1, 9, 4, [1], 'R2'), slot(1, 19, 9, [2], 'R2'), slot(1, 9, 4, [1], 'R1')] };
+  let server = JSON.parse(JSON.stringify(base));
+  const api = { get: async () => ({ data: { schedule: JSON.parse(JSON.stringify(server)) } }), put: async (p, b) => { server = JSON.parse(JSON.stringify(b)); } };
+  const mower = (uuid) => ({ uuid, name: uuid === 'R2' ? 'Range 2' : 'Range 1', model: 'KR236', owner: 1, map: 'R', zones: [], slots: base.slots.filter((s) => s.product_item === uuid).map(C.fromMapSlot) });
+  const fleet = { mowers: [mower('R1'), mower('R2')], maps: { R: { key: 'R', uid: 1, lid: 1, id: 'R', name: 'Range', mowers: ['R1', 'R2'] } } };
+  const mo = Object.assign(C.parseOrder('go mow the target greens', now, ctx), { id: 'm1', apply: true });
+  const plan = C.planOrder(mo, fleet.mowers, now);
+  assert.equal(plan.kind, 'mow'); assert.deepEqual(plan.rows.map((r) => r.mower.uuid), ['R2']); // the mower that usually mows Target Greens
+  const st = { orders: [mo], maps: {} };
+  await C.reconcile({ api, fleet, state: st, now });
+  const r2 = server.slots.filter((s) => s.product_item === 'R2' && s.day === 1).map((s) => [s.starts_at / 3600, s.duration / 3600, s.zones.join('/')]).sort((a, b) => a[0] - b[0]);
+  assert.deepEqual(r2, [[9, 0.5, '1'], [9.5, 2, '2'], [11.5, 1.5, '1'], [19, 9, '2']]); // its 9am-1pm run paused 9:30-11:30, Target Greens added
+  assert.deepEqual(server.slots.filter((s) => s.product_item === 'R1').map((s) => s.starts_at / 3600), [9]); // other mower untouched
+  // a park (irrigation) overlapping the mow wins
+  const pk = Object.assign(C.parseOrder('park all mowers today 10am-11am for irrigation', now, ctx), { id: 'p1', apply: true });
+  st.orders.push(pk);
+  await C.reconcile({ api, fleet, state: st, now });
+  const r2b = server.slots.filter((s) => s.product_item === 'R2' && s.day === 1 && s.zones.join() === '2' && s.starts_at < 19 * 3600).map((s) => [s.starts_at / 3600, s.duration / 3600]);
+  assert.deepEqual(r2b, [[9.5, 0.5], [11, 0.5]]);
+  // after both end → exact baseline back
+  await C.reconcile({ api, fleet, state: st, now: new Date(2026, 10, 30, 12) });
+  assert.ok(C.sameSchedule(server, base));
+  console.log('zones + speech + mow ok');
+})().catch((e) => { console.error(e); process.exit(1); });
+
+// ---- mower named like a hole vs the hole's zone
+(() => {
+  const P = C.parseZoneName; const Z = (map, id, name) => ({ map, id, name, conv: P(name), aliases: [] });
+  const zl = [Z('F', 1, '05 Rough'), Z('F', 2, '07 Rough'), Z('B', 1, '12 Rough')];
+  const now = new Date(2026, 10, 30, 9, 0);
+  let o = C.parseOrder('mow hole 5 rough', now, { names: ['Hole 5'], zoneList: zl });
+  assert.deepEqual(o.targets.names, []); assert.deepEqual(o.targets.zoneRefs.map((r) => r.name), ['05 Rough']);
+  o = C.parseOrder('park Hole 5 tonight 3-6am', now, { names: ['Hole 5'], zoneList: zl });
+  assert.deepEqual(o.targets.names, ['Hole 5']); assert.ok(!o.targets.zoneRefs);
+  console.log('hole-name ambiguity ok');
+})();
+
+// ---- "back 9 roughs" is not hole 9
+(() => {
+  const P = C.parseZoneName; const zl = ['09 Rough', '12 Rough', '15 Rough'].map((n, i) => ({ map: 'F', id: i, name: n, conv: P(n), aliases: [] }));
+  const r = C.resolveZones(C.normalizeSpoken('mow the back nine roughs tomorrow from six to nine a.m.'), zl);
+  assert.equal(r.label, 'Back nine Roughs'); assert.deepEqual(r.refs.map((x) => x.name), ['12 Rough', '15 Rough']);
+  console.log('back nine ok');
+})();
+
+// ---- irrigation lockouts: hole ranges aren't times, zone parks read "KEEP OFF", overnight repeats
+(() => {
+  const P = C.parseZoneName; const zl = ['03 Rough', '05 Rough', '12 Rough', '15 Rough'].map((n, i) => ({ map: 'F', id: i, name: n, conv: P(n), aliases: [] }));
+  const now = new Date(2026, 10, 30, 21, 0);
+  let o = C.parseOrder('watering holes 1-9 tonight 11pm-3am', now, { names: [], zoneList: zl });
+  assert.equal(new Date(o.start).getHours(), 23); assert.equal(new Date(o.end).getHours(), 3); assert.equal(o.category, 'irrigation');
+  assert.ok(C.orderSummary(o).startsWith('KEEP OFF Front nine'));
+  o = C.parseOrder('Keep mowers off holes 3, 5, 12 weeknights 10:30pm-4am for syringing', now, { names: [], zoneList: zl });
+  assert.equal(o.action, 'park'); assert.deepEqual(o.repeat.days, [0, 1, 2, 3, 4]); assert.equal(o.repeat.s, 22 * 60 + 30);
+  assert.deepEqual(o.targets.zoneRefs.map((r) => r.name), ['03 Rough', '05 Rough', '12 Rough']);
+  assert.ok(C.orderSummary(o).includes('Sun–Thu nights'));
+  console.log('irrigation lockout ok');
+})();

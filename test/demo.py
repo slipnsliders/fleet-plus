@@ -37,16 +37,16 @@ MAPS = {
       (1, "Range Tee", blob(0, 0, 60, 22)), (2, "Landing Area", blob(0, 170, 95, 110)), (3, "Target Greens", blob(-40, 300, 35, 28))],
       "excl": [("Target bunker", blob(-15, 290, 8, 6, 20))], "station": pt(-70, -10)},
   'FRONT': {"name": "Front Nine", "lid": 11, "zones": [
-      (1, "Hole 3 Fairway", fairway([(250 + i * 8, -60 + i * 26) for i in range(14)], 28)),
-      (2, "Hole 3 Green", blob(370, 330, 22, 18)),
-      (3, "Hole 7 Fairway", fairway([(470 + i * 4, 320 - i * 27) for i in range(14)], 30)),
-      (4, "Hole 7 Green", blob(520, -60, 24, 19))],
+      (1, "05 Rough", fairway([(250 + i * 8, -60 + i * 26) for i in range(14)], 28)),
+      (2, "05 Surround", blob(370, 330, 22, 18)),
+      (3, "07 Rough", fairway([(470 + i * 4, 320 - i * 27) for i in range(14)], 30)),
+      (4, "07 Approach", blob(520, -60, 24, 19))],
       "excl": [("Bunker 3L", blob(330, 250, 9, 6, 20)), ("Bunker 7 greenside", blob(540, -40, 10, 7, 20)), ("Pond", blob(430, 120, 25, 40, 30))], "station": pt(300, -90)},
   'BACK': {"name": "Back Nine", "lid": 11, "zones": [
-      (1, "Hole 12 Fairway", fairway([(-300 - i * 6, 80 + i * 25) for i in range(15)], 30)),
-      (2, "Hole 12 Green", blob(-395, 470, 23, 18)),
-      (3, "Hole 15 Fairway", fairway([(-520 + i * 3, 460 - i * 26) for i in range(14)], 28)),
-      (4, "Hole 15 Green", blob(-480, 90, 22, 18))],
+      (1, "12 Rough", fairway([(-300 - i * 6, 80 + i * 25) for i in range(15)], 30)),
+      (2, "12 Surround", blob(-395, 470, 23, 18)),
+      (3, "15 Rough", fairway([(-520 + i * 3, 460 - i * 26) for i in range(14)], 28)),
+      (4, "15 Tee", blob(-480, 90, 22, 18))],
       "excl": [("Fescue mound", blob(-360, 300, 14, 10, 20)), ("Bunker 15R", blob(-470, 130, 9, 6, 20))], "station": pt(-430, 40)},
   'CLUB': {"name": "Clubhouse Lawns", "lid": 12, "zones": [
       (1, "Event Lawn", blob(0, -200, 45, 30)), (2, "Short Game Green", blob(90, -200, 25, 20)), (3, "Entry Lawns", blob(30, -280, 70, 18))],
@@ -63,7 +63,7 @@ def slot(day, h, dur, zones, pi):
 MOWERS = {
   'R1': ("Range 1", "KR238", 'RANGE', [1, 2], True, 82, 7, 0, 123, 211, 1420, [(d, 18, 10, [2]) for d in range(7)]),
   'R2': ("Range 2", "KR236", 'RANGE', [2, 3], True, 57, 0, 9, 71, 188, 1302, [(d, 19, 9, [3, 2]) for d in range(7)]),
-  'F3': ("Hole 3", "KR236S", 'FRONT', [1, 2], True, 100, 1, 0, 44, 96, 640, [(d, 21, 7, [1, 2]) for d in range(7)]),
+  'F3': ("Hole 5", "KR236S", 'FRONT', [1, 2], True, 100, 1, 0, 44, 96, 640, [(d, 21, 7, [1, 2]) for d in range(7)]),
   'F7': ("Hole 7", "KR236S", 'FRONT', [3, 4], True, 91, 7, 0, 98, 120, 801, [(d, 20, 8, [3, 4]) for d in range(7)]),
   'B12': ("Hole 12", "KR236S", 'BACK', [1, 2], True, 15, 7, 0, 60, 140, 910, [(d, 21, 7, [1, 2]) for d in range(7)]),
   'B15': ("Hole 15", "KR236S", 'BACK', [3, 4], True, 100, 30, 0, 130, 160, 1003, [(d, 20, 8, [3, 4]) for d in range(7)]),
@@ -121,7 +121,7 @@ ORDERS = [
   {"id": "o3", "raw": "Hold the Event Lawn Saturday 7am-6pm for the member-guest", "action": "park", "category": "event", "reason": "the member-guest",
    "targets": {"all": True, "names": [], "models": [], "zones": [1], "zoneNames": ["Event Lawn"], "owners": []}, "start": iso(sat + datetime.timedelta(hours=7)), "end": iso(sat + datetime.timedelta(hours=18)), "notes": [], "understood": True, "apply": True, "author": "Eugene", "created": iso(NOW - datetime.timedelta(hours=3)), "scopeOwner": ""},
 ]
-STORE = {"history": hist, "orders": ORDERS, "seenVersion": "0.6.0", "author": "Benton Hodges", "templates": ["Park all mowers 3-6am tonight for irrigation", "Park the Event Lawn Saturday 7am-6pm for an event"],
+STORE = {"history": hist, "orders": ORDERS, "seenVersion": "0.7.0", "author": "Benton Hodges", "templates": ["Park all mowers 3-6am tonight for irrigation", "Park the Event Lawn Saturday 7am-6pm for an event"],
          "notes": {"F7": [{"id": "n1", "text": "Greenside bunker lip on 7: lifts mowers most early mornings. Asked crew to add a no-go buffer.", "at": iso(NOW - datetime.timedelta(days=2)), "by": "Benton Hodges", "pin": True},
                          {"id": "n2", "text": "Front right wheel scuffed, check Friday.", "at": iso(NOW - datetime.timedelta(days=1)), "by": "Eugene"}]}}
 
@@ -134,7 +134,7 @@ def weather():
 async def route(r):
     u = r.request.url; meth = r.request.method
     if 'open-meteo' in u: return await r.fulfill(json=weather())
-    if 'version.json' in u: return await r.fulfill(json={"version": "0.6.0"})
+    if 'version.json' in u: return await r.fulfill(json={"version": "0.7.0"})
     if '/api/dealer/' in u: return await r.fulfill(status=403, json={})
     if u.endswith('/api/actor'): return await r.fulfill(json={"data": {"id": 70941, "name": "Benton", "surname": "Hodges"}})
     if re.search(r'/users/70941/locations$', u): return await r.fulfill(json={"data": [{"location": {"id": 11, "name": "Pinecrest Golf Club"}, "permission": "owner"}, {"location": {"id": 12, "name": "Pinecrest Clubhouse"}, "permission": "owner"}]})
@@ -157,6 +157,15 @@ async def boot(b, vp, path='/home', openit=True):
     pg = await b.new_page(viewport=vp, device_scale_factor=2)
     pg.on('pageerror', lambda e: print('PAGE ERROR', e))
     await pg.route('**/*', route)
+    await pg.add_init_script("""
+      window.webkitSpeechRecognition = class { constructor(){ this.lang='en-US'; }
+        start(){ const said = window.__say || 'go mow number five rough'; const words = said.split(' '); let i = 0;
+          const tick = () => { i++; const part = words.slice(0, i).join(' '); const fin = i >= words.length;
+            const res = [{ 0: { transcript: part }, isFinal: fin, length: 1 }];
+            this.onresult && this.onresult({ resultIndex: 0, results: res });
+            if (!fin) setTimeout(tick, 60); else setTimeout(() => this.onend && this.onend(), 80); };
+          setTimeout(tick, 100); }
+        stop(){ this.onend && this.onend(); } }; window.SpeechRecognition = window.webkitSpeechRecognition;""")
     await pg.goto('https://fleet.kress.com' + path)
     await pg.evaluate("s=>localStorage.setItem('fleetplus.v2',JSON.stringify(s))", STORE)
     if openit: await pg.evaluate('window.__fleetPlusOpenOnLoad=true')
@@ -182,8 +191,30 @@ async def main():
         await nav(pg, 'issues'); await pg.screenshot(path=f'{out}/04-desktop-issues-stuck-spots.png')
         await nav(pg, 'schedule'); await pg.screenshot(path=f'{out}/05-desktop-schedule.png')
         await nav(pg, 'orders')
-        await js(pg, "R.querySelector('#cmd').value='Park the Target Greens every Tuesday 5-7am for hand watering';R.querySelector('#parse').click()"); await pg.wait_for_timeout(300)
-        await pg.screenshot(path=f'{out}/06-desktop-orders.png')
+        await js(pg, "R.querySelector('#micCmd').click()"); await pg.wait_for_timeout(250)
+        await pg.screenshot(path=f'{out}/06a-desktop-scheduler-listening.png')
+        await pg.wait_for_timeout(1500)
+        await js(pg, "R.querySelector('.main').scrollTop=0"); await pg.wait_for_timeout(200)
+        await pg.screenshot(path=f'{out}/06-desktop-scheduler-mow.png')
+        print('voice → box:', await js(pg, "return R.querySelector('#cmd').value"), '| preview:', await js(pg, "const d=R.querySelector('#draftCard'); return d? d.innerText.split('\\n').slice(0,6).join(' / '):'none'"))
+        await js(pg, "R.querySelector('#save').click()"); await pg.wait_for_timeout(800)
+        await pg.screenshot(path=f'{out}/06b-desktop-scheduler-confirm.png')
+        await js(pg, "R.querySelector('#confirm').click()"); await pg.wait_for_timeout(1200)
+        await js(pg, "const d=R.querySelector('#dismiss'); if(d) d.click();")
+        await nav(pg, 'zones'); await pg.screenshot(path=f'{out}/06c-desktop-zone-names.png')
+        await js(pg, "const i=R.querySelector('#zoneTest'); i.value='front nine roughs'; i.dispatchEvent(new Event('input'))"); await pg.wait_for_timeout(200)
+        print('zone test:', await js(pg, "return R.querySelector('#zoneTestOut').innerText"))
+        await nav(pg, 'orders')
+        await js(pg, "const w=R.querySelector('#irrWhere'); w.value='front'; w.onchange()"); await pg.wait_for_timeout(200)
+        await js(pg, "const w=R.querySelector('#irrWhen'); w.value='nightly'; w.onchange()"); await pg.wait_for_timeout(200)
+        await js(pg, "R.querySelector('#irrBox').scrollIntoView(); R.querySelector('.main').scrollTop -= 110"); await pg.wait_for_timeout(200)
+        await pg.screenshot(path=f'{out}/06d-desktop-irrigation-lockout.png')
+        await js(pg, "R.querySelector('#irrGo').click()"); await pg.wait_for_timeout(500)
+        await js(pg, "R.querySelector('#draftCard').scrollIntoView()"); await pg.wait_for_timeout(200)
+        await pg.screenshot(path=f'{out}/06e-desktop-irrigation-preview.png')
+        print('irrigation →', await js(pg, "const d=R.querySelector('#draftCard'); return d.innerText.split('\\n').slice(0,5).join(' / ')"))
+        await js(pg, "const d=R.querySelector('#discard'); if(d) d.click()")
+        await nav(pg, 'schedule'); await pg.screenshot(path=f'{out}/05b-desktop-week-with-mow.png')
         await nav(pg, 'care'); await pg.screenshot(path=f'{out}/07-desktop-maintenance.png')
         await nav(pg, 'overview')
         await js(pg, "const r=[...R.querySelectorAll('.mrow[data-mower]')].find(x=>x.textContent.includes('Hole 7')); r.click()"); await pg.wait_for_timeout(300)
@@ -199,10 +230,12 @@ async def main():
         await nav(ph, 'map'); await js(ph, "R.querySelector('[data-mapfocus=\"70941|11|FRONT\"]').click()"); await ph.wait_for_timeout(300)
         await ph.screenshot(path=f'{out}/13-phone-map.png')
         await nav(ph, 'orders')
-        await js(ph, "const c=R.querySelector('[data-plan]'); if(c) c.click()"); await ph.wait_for_timeout(300)
-        if not await js(ph, "return !!R.querySelector('#save')"):
-            await js(ph, "R.querySelector('#cmd').value='Park all mowers 3-6am tonight for irrigation';R.querySelector('#parse').click()"); await ph.wait_for_timeout(300)
-        await ph.screenshot(path=f'{out}/14-phone-orders.png')
+        await ph.evaluate("window.__say='mow the back nine roughs tomorrow from six to nine a.m.'")
+        await js(ph, "R.querySelector('#micCmd').click()"); await ph.wait_for_timeout(300)
+        await ph.screenshot(path=f'{out}/14a-phone-scheduler-listening.png')
+        await ph.wait_for_timeout(2200)
+        await ph.screenshot(path=f'{out}/14-phone-scheduler.png')
+        print('phone voice →', await js(ph, "return R.querySelector('#cmd').value"))
         await nav(ph, 'more'); await nav(ph, 'schedule'); await ph.screenshot(path=f'{out}/15-phone-schedule.png')
         await b.close()
     print('done')

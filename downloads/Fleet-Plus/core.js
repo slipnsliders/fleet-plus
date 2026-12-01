@@ -1,4 +1,4 @@
-/* Fleet+ core — v0.6.0
+/* Fleet+ core — v0.7.0
  * Pure logic + Kress API engine. No DOM. Loaded by:
  *   - the extension content script (before ui.js)
  *   - the extension background worker (importScripts)
@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.6.0';
+  const VERSION = '0.7.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -162,6 +162,8 @@
     let days = null; let m;
     if (/\b(every ?day|daily|each day|nightly|every night|every morning|every evening)\b/.test(t)) days = [0, 1, 2, 3, 4, 5, 6];
     else if (/\b(weekdays|every weekday|monday ?(-|–|to|through|thru) ?friday|mon ?(-|–) ?fri)\b/.test(t)) days = [1, 2, 3, 4, 5];
+    else if (/\b(school nights|weeknights|week nights|every weeknight)\b/.test(t)) days = [0, 1, 2, 3, 4]; // Sun–Thu nights (before a workday)
+    else if (/\b(weekend nights|fri(day)? and sat(urday)? nights)\b/.test(t)) days = [5, 6];
     else if (/\b(weekends|every weekend)\b/.test(t)) days = [0, 6];
     else if ((m = t.match(new RegExp(`\\b(?:every|each)\\s+(${DAY_RE}[a-z]*(?:\\s*(?:,|and|&|\\/|\\+)\\s*${DAY_RE}[a-z]*)*)`)))) {
       days = (m[1].match(new RegExp(DAY_RE, 'g')) || []).map(dayIdx);
@@ -182,20 +184,132 @@
     return { days: [...new Set(days)].sort(), until };
   }
 
+  // ---------- zones: naming convention ("05 Rough", "07 Approach L") + spoken/typed phrases ----------
+  const AREA_WORDS = {
+    Tee: ['tee boxes', 'tee box', 'teeboxes', 'teebox', 'tee decks', 'tee deck', 'tees', 'tee'],
+    Fairway: ['fairways', 'fairway', 'fwys', 'fwy', 'fw'],
+    Rough: ['roughs', 'rough'],
+    Approach: ['approaches', 'approach', 'aprons', 'apron'],
+    Collar: ['collars', 'collar', 'fringes', 'fringe'],
+    Surround: ['green surrounds', 'green surround', 'greens surrounds', 'greens surround', 'surrounds', 'surround', 'greenside'],
+    Bank: ['banks', 'bank', 'slopes', 'slope', 'mounds', 'mound'],
+    Native: ['natives', 'native', 'fescues', 'fescue'],
+    Green: ['greens', 'green'],
+  };
+  const AREA_LOOKUP = {}; Object.entries(AREA_WORDS).forEach(([a, ws]) => ws.forEach((w) => { AREA_LOOKUP[w] = a; }));
+  const AREA_ALT = Object.keys(AREA_LOOKUP).sort((a, b) => b.length - a.length).map((w) => w.replace(/ /g, '\\s+')).join('|');
+  const areaOf = (w) => AREA_LOOKUP[String(w).toLowerCase().replace(/\s+/g, ' ')] || null;
+  const PARTS = { l: 'L', left: 'L', r: 'R', right: 'R', front: 'F', back: 'B', a: 'A', b: 'B', c: 'C', d: 'D' };
+
+  /** Read a Kress zone name in the Fleet+ convention: "05 Rough", "05 Rough L", "#7 Approach", "Hole 12 Tee", "Rough 05". Else null (a landmark name). */
+  function parseZoneName(name) {
+    const n = ' ' + String(name || '').toLowerCase().replace(/[_.]+/g, ' ').replace(/(\d)-(?=[a-z])/g, '$1 ').replace(/\s+/g, ' ').trim() + ' ';
+    const part = '(?: (l|r|left|right|front|back|a|b|c|d|\\d))?';
+    let m = n.match(new RegExp(`^ (?:#|hole |h|no |number )?0*(\\d{1,2}) (${AREA_ALT})${part} $`));
+    let hole; let area; let p;
+    if (m) { hole = Number(m[1]); area = areaOf(m[2]); p = m[3]; }
+    else if ((m = n.match(new RegExp(`^ (${AREA_ALT}) (?:#|hole |h)?0*(\\d{1,2})${part} $`)))) { area = areaOf(m[1]); hole = Number(m[2]); p = m[3]; }
+    if (!area || !(hole >= 1 && hole <= 36)) return null;
+    return { hole, area, part: p ? (PARTS[p] || p.toUpperCase()) : null };
+  }
+  const conventionName = (c) => `${String(c.hole).padStart(2, '0')} ${c.area}${c.part ? ' ' + c.part : ''}`;
+
+  const NUMW = { zero: 0, oh: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50 };
+  const ORDW = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, eleventh: 11, twelfth: 12, thirteenth: 13, fourteenth: 14, fifteenth: 15, sixteenth: 16, seventeenth: 17, eighteenth: 18 };
+  /**
+   * Clean up dictated or casual text so the parser reads it the same as typed text:
+   * "go mow number five rough from three to six a.m." → "go mow #5 rough from 3 to 6am".
+   */
+  function normalizeSpoken(s) {
+    let t = ' ' + String(s || '').toLowerCase().replace(/[’']/g, "'") + ' ';
+    t = t.replace(/\ba\.?\s?m\.?(?=[\s,!?]|$)/g, 'am').replace(/\bp\.?\s?m\.?(?=[\s,!?]|$)/g, 'pm');
+    t = t.replace(/\bo'?clock\b/g, ' ');
+    t = t.replace(/\b(twenty|thirty|forty|fifty)[ -](one|two|three|four|five|six|seven|eight|nine)\b/g, (m, a, b) => String(NUMW[a] + NUMW[b]));
+    t = t.replace(/\boh (one|two|three|four|five|six|seven|eight|nine|\d)\b/g, (m, a) => '0' + (NUMW[a] != null ? NUMW[a] : a));
+    t = t.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty)\b/g, (m) => String(NUMW[m]));
+    t = t.replace(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth)( hole)?\b/g, (m, a, h) => (h ? 'hole ' + ORDW[a] : String(ORDW[a])));
+    t = t.replace(/\b(\d{1,2})(?:st|nd|rd|th) hole\b/g, 'hole $1');
+    t = t.replace(/\bhole (?:number|no\.?|#) ?(\d{1,2})\b/g, '#$1').replace(/\b(?:number|no\.) ?(\d{1,2})\b/g, '#$1');
+    t = t.replace(/\b(\d{1,2}) (15|30|45) ?(am|pm)\b/g, '$1:$2$3').replace(/\b(\d{1,2}) (am|pm)\b/g, '$1$2');
+    t = t.replace(/\bhalf an hour\b/g, '30 minutes').replace(/\ban hour\b/g, '1 hour');
+    return t.replace(/[.!?]+(\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  /**
+   * Find the zones a phrase means, across all maps.
+   * zoneList: [{ map, mapName, id, name, conv:{hole,area,part}|null, aliases:[...] }]
+   * Understands "#5 rough", "5 rough", "hole 5", "rough on 5", "5 and 6 rough", "holes 1-3 rough", "front nine roughs", "all tees", "left", landmark names and nicknames.
+   */
+  function resolveZones(text, zoneList) {
+    const out = { refs: [], label: null, missing: null };
+    if (!zoneList || !zoneList.length) return out;
+    let t = ' ' + text + ' ';
+    const hits = [];
+    // 1) Landmark names and nicknames (longest first), removed from the text so their words aren't read twice
+    const named = [];
+    zoneList.forEach((z) => [z.name, ...(z.aliases || [])].forEach((nm) => { if (nm && nm.length >= 3 && !/^\d+$/.test(nm) && (!z.conv || nm !== z.name)) named.push({ z, nn: normalizeSpoken(nm) }); }));
+    named.sort((a, b) => b.nn.length - a.nn.length);
+    for (const { z, nn } of named) {
+      const re = new RegExp(`\\b${reEsc(nn)}\\b`, 'g');
+      if (re.test(t)) { hits.push(z); t = t.replace(re, ' '); }
+    }
+    // 2) Convention zones: holes × areas × side
+    const holes = new Set(); const areas = new Set(); let m;
+    const addRange = (a, b) => { a = Number(a); b = Number(b); if (a > b) [a, b] = [b, a]; if (b - a > 36) return; for (let i = a; i <= b; i++) holes.add(i); };
+    if (/\bfront (nine|9|side)\b/.test(t)) addRange(1, 9);
+    if (/\bback (nine|9|side)\b/.test(t)) addRange(10, 18);
+    t = t.replace(/\b(front|back) (nine|9|side)\b/g, ' '); // so "back 9 roughs" isn't also read as hole 9
+    const reRange = /\bholes? #?(\d{1,2}) ?(?:-|–|to|through|thru) ?#?(\d{1,2})\b/g;
+    while ((m = reRange.exec(t))) addRange(m[1], m[2]);
+    const reList = /\bholes? ((?:#?\d{1,2}(?:\s*(?:,|and|&|\+)\s*)?)+)/g;
+    while ((m = reList.exec(t))) (m[1].match(/\d{1,2}/g) || []).forEach((x) => holes.add(Number(x)));
+    for (const x of t.matchAll(/#0*(\d{1,2})\b/g)) holes.add(Number(x[1]));
+    const reBare = new RegExp(`(?:^|[\\s,])((?:#?0*\\d{1,2}(?:\\s*(?:,|and|&|\\+)\\s*)?)+)\\s+(?:'s\\s+)?(${AREA_ALT})\\b`, 'g');
+    while ((m = reBare.exec(t))) (m[1].match(/\d{1,2}/g) || []).forEach((x) => holes.add(Number(x)));
+    const reOn = new RegExp(`\\b(${AREA_ALT}) (?:on|at|of) (?:hole |#)?0*(\\d{1,2})\\b`, 'g');
+    while ((m = reOn.exec(t))) holes.add(Number(m[2]));
+    for (const x of t.matchAll(new RegExp(`\\b(${AREA_ALT})\\b`, 'g'))) areas.add(areaOf(x[1]));
+    let side = null; if (/\bleft\b/.test(t)) side = 'L'; else if (/\bright\b/.test(t)) side = 'R';
+    const conv = zoneList.filter((z) => z.conv);
+    if (holes.size || areas.size) {
+      const found = conv.filter((z) => (!holes.size || holes.has(z.conv.hole)) && (!areas.size || areas.has(z.conv.area)) && (!side || !z.conv.part || z.conv.part === side));
+      found.forEach((z) => hits.push(z));
+      const hs = [...holes].sort((a, b) => a - b);
+      const holeTxt = !hs.length ? '' : hs.length === 9 && hs[0] === 1 && hs[8] === 9 ? 'front nine ' : hs.length === 9 && hs[0] === 10 && hs[8] === 18 ? 'back nine ' : hs.map((h) => '#' + h).join(', ') + ' ';
+      const areaTxt = [...areas].map((a) => (holes.size === 1 ? a : a + 's')).join(' & ');
+      const holeOnly = !areaTxt && hs.length && !/nine/.test(holeTxt) ? (hs.length === 1 ? 'hole ' + hs[0] : 'holes ' + hs.join(', ')) : holeTxt;
+      out.label = (areaTxt ? holeTxt + areaTxt : holeOnly).trim() + (side ? ' ' + side : '');
+      out.label = out.label.charAt(0).toUpperCase() + out.label.slice(1);
+      if (!found.length && (holes.size || conv.length)) out.missing = conv.length ? `No zone named like “${hs.length ? String(hs[0]).padStart(2, '0') + ' ' : ''}${[...areas][0] || 'Rough'}” on your maps. See ⚙ Settings → 🏷 Zone names.` : 'Your zones aren’t named by hole yet (like “05 Rough”), so Fleet+ can’t find hole numbers. See ⚙ Settings → 🏷 Zone names.';
+    }
+    const seen = new Set();
+    out.refs = hits.filter((z) => { const k = z.map + '|' + z.id; if (seen.has(k)) return false; seen.add(k); return true; }).map((z) => ({ map: z.map, id: z.id, name: z.name }));
+    if (out.refs.length && !out.label) out.label = [...new Set(out.refs.map((r) => r.name))].join(', ');
+    return out;
+  }
+
   /**
    * Parse a plain-English order.
    * ctx: { names:[mower names], models:[codes], owners:[{id,name}], zones:[{name, ids:[n]}] }
    */
   function parseOrder(raw, now = new Date(), ctx = {}) {
-    const t = ' ' + raw.toLowerCase().replace(/[’']/g, '') + ' ';
+    const t = ' ' + normalizeSpoken(raw).replace(/'/g, '') + ' ';
     const notes = [];
-    const action = /\b(resume|un-?park|back on|turn (back )?on|cancel (the )?(hold|park)|release|go back to normal)\b/.test(t) ? 'resume' : 'park';
+    let action = 'park';
+    if (/\b(resume|un-?park|back on|turn (back )?on|cancel (the )?(hold|park)|release|go back to normal)\b/.test(t)) action = 'resume';
+    else if (!/\b(park|parked|hold|stop|pause|skip|keep (?:\w+ )?off|stay off|no mowing|dont mow|do not mow|block|lock ?out|home|dock|docked|return|back to base)\b/.test(t) && /\b(mow|mowing|cut|start|send|go)\b/.test(t)) action = 'mow';
     const category = findCategory(t);
     const reason = findReason(raw) || category;
 
     const targets = { all: false, names: [], models: [], zones: [], zoneNames: [], owners: [] };
-    for (const n of ctx.names || []) {
-      if (n && n.length > 1 && new RegExp(`\\b${reEsc(n.toLowerCase())}\\b`).test(t)) targets.names.push(n);
+    let tz = t; // text for zone parsing, without mower names ("Hole 7" the mower vs hole 7 the zone)
+    for (const n of (ctx.names || []).slice().sort((a, b) => String(b).length - String(a).length)) {
+      if (!n || n.length < 2) continue;
+      const nn = reEsc(normalizeSpoken(n).replace(/'/g, ''));
+      const re = new RegExp(`\\b${nn}\\b`, 'g');
+      // "mow hole 5 rough" means the zone even when a mower is named "Hole 5": a name followed by an area word is a zone phrase
+      if (new RegExp(`\\b${nn}\\s+(?:${AREA_ALT})\\b`).test(tz)) continue;
+      if (re.test(tz)) { targets.names.push(n); tz = tz.replace(re, ' '); }
     }
     for (const mh of t.match(/\bkr\s?-?\d{3}s?\b/g) || []) {
       let code = mh.replace(/[\s-]/g, '').toUpperCase();
@@ -204,7 +318,12 @@
     }
     const zm = t.match(/\bzones?\s+((?:\d+\s*(?:,|and|&|\+)?\s*)+)/);
     if (zm) targets.zones = (zm[1].match(/\d+/g) || []).map(Number);
-    for (const z of ctx.zones || []) {
+    if (ctx.zoneList && ctx.zoneList.length && !zm) {
+      const zr = resolveZones(tz.replace(/\b\d{1,2}(:\d{2})?\s*(am|pm)\b/g, ' ').replace(/\b\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/g, ' '), ctx.zoneList);
+      if (zr.refs.length) { targets.zoneRefs = zr.refs; targets.zoneNames = [...new Set(zr.refs.map((r) => r.name))]; targets.zoneLabel = zr.label; }
+      else if (zr.missing) notes.push(zr.missing);
+    }
+    for (const z of ctx.zoneList ? [] : ctx.zones || []) {
       if (!z.name || z.name.length < 3 || /^\d+$/.test(z.name)) continue;
       if (new RegExp(`\\b${reEsc(z.name.toLowerCase())}\\b`).test(t)) { targets.zoneNames.push(z.name); targets.zones.push(...z.ids); }
     }
@@ -214,18 +333,34 @@
     }
     if (!targets.names.length && !targets.models.length && !targets.owners.length) targets.all = true;
 
-    const rp = action === 'park' ? findRepeat(t, now) : null;
+    if (action === 'mow' && !(targets.zoneRefs && targets.zoneRefs.length) && !targets.names.length && !targets.models.length) notes.push('Which zone? Try “go mow #5 rough” or name a mower.');
+    // text for time parsing: hole numbers removed so "holes 1-9 tonight 11pm-3am" isn't read as 1am–9am
+    const tt = t.replace(/\bholes? #?\d{1,2} ?(?:-|–|to|through|thru) ?#?\d{1,2}\b/g, ' ')
+      .replace(/\bholes? (?:#?\d{1,2}(?:\s*(?:,|and|&|\+)\s*)?)+/g, ' ')
+      .replace(/#\d{1,2}\b/g, ' ')
+      .replace(/\b(front|back) (nine|9)\b/g, ' ')
+      .replace(new RegExp(`\\b\\d{1,2}(?:\\s*(?:,|and|&)\\s*\\d{1,2})*\\s+(?:${AREA_ALT})\\b`, 'g'), ' ');
+    const rp = action !== 'resume' ? findRepeat(t, now) : null;
     if (rp) {
-      const tr0 = findTimeRange(t.replace(/\b(?:until|through|thru|till)\s+(\d{1,2}\/\d{1,2}(\/\d{2,4})?)/, ''));
+      const tr0 = findTimeRange(tt.replace(/\b(?:until|through|thru|till)\s+(\d{1,2}\/\d{1,2}(\/\d{2,4})?)/, ''));
       const sMin = tr0 && tr0.s != null ? tr0.s : 0; const eMin = tr0 ? tr0.e : 1440;
       const repeat = { days: rp.days, s: sMin, e: eMin === 0 ? 1440 : eMin, until: rp.until };
       const first = nextOccurrence(repeat, now);
       if (!first) return { raw: raw.trim(), action, category, reason: reason || null, targets, start: now.toISOString(), end: now.toISOString(), repeat, notes: ['The repeat ends before it starts. Check the “until” date.'], understood: false };
-      notes.push(`Repeats ${repeatText(repeat)}. Each time, Fleet+ parks the mowers and puts the schedule back afterward.`);
+      notes.push(`Repeats ${repeatText(repeat)}. Each time, Fleet+ ${action === 'mow' ? 'sends the mowers there' : targets.zoneRefs && targets.zoneRefs.length ? 'takes those zones out of the mowers’ runs' : 'parks the mowers'} and puts the schedule back afterward.`);
       return { raw: raw.trim(), action, category, reason: reason || null, targets, start: first.s.toISOString(), end: first.e.toISOString(), repeat, notes, understood: true };
     }
-    const tr = findTimeRange(t); const dt = findDate(t, now); const dur = findDuration(t);
+    const tr = findTimeRange(tt); const dt = findDate(t, now); const dur = findDuration(tt);
     let start; let end; let day = dt ? dt.day : startOfDay(now);
+    const forLen = t.match(/\bfor (\d+(?:\.\d+)?) ?(hours?|hrs?|h|minutes?|mins?)\b/);
+    if (action === 'mow' && !tr && !dur && (!dt || /\b(now|right now|today)\b/.test(t))) {
+      // "go mow #5 rough" → now (to the quarter hour) for 2 hours, or "for 3 hours"
+      const q = new Date(now); q.setMinutes(Math.floor(q.getMinutes() / 15) * 15, 0, 0);
+      const len = forLen ? Math.round(Number(forLen[1]) * (/^m/.test(forLen[2]) ? 1 : 60)) : 120;
+      start = q; end = new Date(q.getTime() + len * 60000);
+      if (!forLen) notes.push('No time given, so I set now for 2 hours. Say “for 3 hours” or “until noon” to change it.');
+      return { raw: raw.trim(), action, category, reason: reason || null, targets, start: start.toISOString(), end: end.toISOString(), notes, understood: !!(targets.zoneRefs && targets.zoneRefs.length) || !!targets.names.length };
+    }
     if (dur && dur.weekend) {
       const sat = addDays(startOfDay(now), (6 - now.getDay() + 7) % 7);
       start = sat; end = addDays(sat, 2);
@@ -248,7 +383,7 @@
       if (!dt && !dur) notes.push('No day or time given, so I assumed all day today.');
     }
     if (action === 'resume') notes.push('Resume cancels active and upcoming park orders for these mowers and puts their schedules back.');
-    return { raw: raw.trim(), action, category, reason: reason || null, targets, start: start.toISOString(), end: end.toISOString(), notes, understood: !!(dt || tr || dur || category) };
+    return { raw: raw.trim(), action, category, reason: reason || null, targets, start: start.toISOString(), end: end.toISOString(), notes, understood: !!(dt || tr || dur || category || (targets.zoneRefs && targets.zoneRefs.length)) };
   }
 
   // ---------- mowers ----------
@@ -346,6 +481,7 @@
   /** Zone ids an order targets on this mower's own map. Named zones are matched by name (ids differ between maps). */
   function zoneIdsFor(order, m) {
     const tg = order.targets;
+    if (tg.zoneRefs && tg.zoneRefs.length) return tg.zoneRefs.filter((r) => r.map === m.map).map((r) => r.id);
     if (tg.zoneNames && tg.zoneNames.length) return (m.zones || []).filter((z) => tg.zoneNames.includes(z.name)).map((z) => z.id);
     return tg.zones || [];
   }
@@ -353,10 +489,36 @@
     const tg = order.targets;
     return mowers.filter((m) => {
       if (order.scopeOwner && String(m.owner) !== String(order.scopeOwner)) return false;
-      if (tg.zoneNames && tg.zoneNames.length && !zoneIdsFor(order, m).length) return false; // named zone isn't on this mower's map
+      if (((tg.zoneRefs && tg.zoneRefs.length) || (tg.zoneNames && tg.zoneNames.length)) && !zoneIdsFor(order, m).length) return false; // that zone isn't on this mower's map
       if (tg.all) return true;
       return tg.names.includes(m.name) || tg.models.includes(m.model) || tg.owners.includes(m.owner);
     });
+  }
+
+  /**
+   * Mow orders: which mower goes where. On each map with a target zone, the mowers you named, else the mowers
+   * that normally mow those zones, else every mower on that map. A named mower with no zone mows its usual zones.
+   */
+  function mowersForMow(order, mowers) {
+    const tg = order.targets; const refs = tg.zoneRefs || [];
+    const inScope = (m) => !order.scopeOwner || String(m.owner) === String(order.scopeOwner);
+    const named = (m) => tg.names.includes(m.name) || tg.models.includes(m.model);
+    const out = [];
+    if (!refs.length) {
+      mowers.filter((m) => inScope(m) && named(m) && m.map).forEach((m) => {
+        const zs = [...new Set(m.slots.flatMap((s) => s.zones))];
+        out.push({ mower: m, zones: zs.length ? zs : (m.zones || []).map((z) => z.id) });
+      });
+      return out;
+    }
+    for (const mk of [...new Set(refs.map((r) => r.map))]) {
+      const ids = refs.filter((r) => r.map === mk).map((r) => r.id);
+      let c = mowers.filter((m) => m.map === mk && inScope(m));
+      if (tg.names.length || tg.models.length) c = c.filter(named);
+      else { const usual = c.filter((m) => m.slots.some((s) => s.zones.some((z) => ids.includes(z)))); if (usual.length) c = usual; }
+      c.forEach((m) => out.push({ mower: m, zones: ids }));
+    }
+    return out;
   }
 
   /** Concrete windows of a repeat rule that overlap [from, to). */
@@ -380,13 +542,22 @@
   }
   function repeatText(r) {
     const d = r.days.slice().sort().join(',');
-    const days = d === '0,1,2,3,4,5,6' ? 'every day' : d === '1,2,3,4,5' ? 'every weekday' : d === '0,6' ? 'every weekend day' : 'every ' + r.days.map((x) => DAYNAMES[x]).join('/');
+    const night = r.e < r.s; // window runs past midnight
+    const days = d === '0,1,2,3,4,5,6' ? (night ? 'every night' : 'every day') : d === '1,2,3,4,5' ? 'every weekday' : night && d === '0,1,2,3,4' ? 'Sun–Thu nights' : night && d === '5,6' ? 'Fri & Sat nights' : d === '0,6' ? 'every weekend day' : 'every ' + r.days.map((x) => DAYNAMES[x]).join('/') + (night ? ' night' : '');
     const time = r.s === 0 && r.e === 1440 ? 'all day' : `${minToClock(r.s)}–${minToClock(r.e)}`;
     return `${days} ${time}${r.until ? ' until ' + addDays(new Date(r.until), -1).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''}`;
   }
 
   function planOrder(order, mowers, now = new Date()) {
     const wins = order.repeat ? orderWindows(order, now, addDays(now, 7)) : [{ s: new Date(order.start), e: new Date(order.end) }];
+    if (order.action === 'mow') {
+      const rows = mowersForMow(order, mowers).map(({ mower: m, zones }) => {
+        const conflicts = [];
+        for (const w of wins) for (const sl of m.slots) { if (!sl.enabled) continue; for (const o of occurrences(sl, w.s, w.e)) conflicts.push({ slot: sl, from: o.a, to: o.b, overlapMin: Math.round((Math.min(o.b, w.e) - Math.max(o.a, w.s)) / 60000) }); }
+        return { mower: m, mowZones: zones, conflicts, minutesBlocked: conflicts.reduce((a, c) => a + c.overlapMin, 0), mowMinutes: wins.reduce((a, w) => a + Math.round((w.e - w.s) / 60000), 0) };
+      });
+      return { kind: 'mow', mowers: rows.length, affected: rows.length, minutesBlocked: rows.reduce((a, r) => a + r.minutesBlocked, 0), rows };
+    }
     const rows = matchMowers(order, mowers).map((m) => {
       const conflicts = []; const zs = zoneIdsFor(order, m);
       for (const w of wins) {
@@ -411,7 +582,23 @@
    */
   function carveSchedule(baseline, windows) {
     let slots = (baseline.slots || []).map((s) => Object.assign({}, s));
-    for (const w of windows) {
+    // Mow windows first, then parks: a park (irrigation, event…) always wins over a mow request.
+    const ordered = windows.filter((w) => w.kind === 'mow').concat(windows.filter((w) => w.kind !== 'mow'));
+    for (const w of ordered) {
+      if (w.kind === 'mow') {
+        // Pause whatever these mowers would otherwise do in the window, then add a one-off slot on the target zones.
+        slots = carveSchedule({ slots }, [{ start: w.start, end: w.end, uuids: w.uuids, zones: [] }]).slots;
+        const tpl = (baseline.slots || []).find((s) => w.uuids.includes(s.product_item)) || (baseline.slots || [])[0] || {};
+        for (const u of w.uuids) {
+          for (let a = new Date(w.start); a < w.end;) {
+            const mid = addDays(startOfDay(a), 1); const b = w.end < mid ? w.end : mid; // split at midnight
+            const dur = Math.round((b - a) / 60000) * 60;
+            if (dur >= 15 * 60) slots.push({ enabled: true, product_item: u, day: a.getDay(), starts_at: Math.round((a - startOfDay(a)) / 60000) * 60, duration: dur, zones: (w.zones || []).slice(), zones_type: tpl.zones_type || 'mowing', operations: tpl.operations || [1], zones_ordered: !!tpl.zones_ordered, border_cut: false });
+            a = b;
+          }
+        }
+        continue;
+      }
       const next = [];
       for (const s of slots) {
         if (s.enabled === false || (w.uuids && !w.uuids.includes(s.product_item))) { next.push(s); continue; }
@@ -458,8 +645,11 @@
   function orderSummary(o) {
     const t = o.targets;
     const who = t.all ? 'all mowers' : [...t.names, ...t.models].join(', ') || 'selected mowers';
-    const zones = t.zoneNames && t.zoneNames.length ? ` (${t.zoneNames.join(', ')})` : t.zones.length ? ` (zone ${t.zones.join(', ')})` : '';
+    const zoneTxt = t.zoneLabel || (t.zoneNames && t.zoneNames.length ? t.zoneNames.join(', ') : t.zones.length ? 'zone ' + t.zones.join(', ') : '');
     const when = o.repeat ? repeatText(o.repeat) : fmtWindow(new Date(o.start), new Date(o.end));
+    if (o.action === 'mow') return `MOW ${zoneTxt || 'usual zones'}${t.names.length || t.models.length ? ' with ' + [...t.names, ...t.models].join(', ') : ''} · ${when}${o.reason ? ' · ' + o.reason : ''}`;
+    if (o.action !== 'resume' && zoneTxt) return `KEEP OFF ${zoneTxt}${t.all ? '' : ' (' + who + ')'} · ${when}${o.reason ? ' · ' + o.reason : ''}`;
+    const zones = zoneTxt ? ` (${zoneTxt})` : '';
     return `${o.action === 'resume' ? 'RESUME' : 'PARK'} ${who}${zones} · ${when}${o.reason ? ' · ' + o.reason : ''}`;
   }
 
@@ -701,7 +891,16 @@
     const horizon = new Date(now.getTime() + LOOKAHEAD_DAYS * DAY);
     const byMap = {};
     for (const o of orders) {
-      if (!o.apply || o.cancelled || o.action !== 'park') continue;
+      if (!o.apply || o.cancelled || (o.action !== 'park' && o.action !== 'mow')) continue;
+      if (o.action === 'mow') {
+        for (const win of orderWindows(o, now, horizon)) {
+          for (const { mower: m, zones } of mowersForMow(o, fleet.mowers)) {
+            if (!m.map || !zones.length || tzGap(m, win.s)) continue;
+            (byMap[m.map] = byMap[m.map] || {})[o.id + '@' + win.s.toISOString() + '|' + m.uuid] = { kind: 'mow', orderId: o.id, start: win.s, end: win.e, uuids: [m.uuid], zones };
+          }
+        }
+        continue;
+      }
       for (const win of orderWindows(o, now, horizon)) {
         const wk = o.id + '@' + win.s.toISOString();
         for (const m of matchMowers(o, fleet.mowers)) {
@@ -766,9 +965,11 @@
   }
 
   /** Human-readable diff of two map schedules, per mower. */
-  function describeChange(before, after, fleet) {
+  function describeChange(before, after, fleet, mapKey) {
     const name = (uuid) => { const m = fleet.mowers.find((x) => x.uuid === uuid); return m ? m.name : 'mower'; };
-    const fmt = (s) => fmtSlot(fromMapSlot(s));
+    const map = mapKey && fleet.maps && fleet.maps[mapKey];
+    const zn = (id) => { const z = map && (map.zones || []).find((x) => x.id === id); return z ? z.name : 'zone ' + id; };
+    const fmt = (s) => { const n = fromMapSlot(s); return `${DAYNAMES[n.day] || '?'} ${minToClock(n.startMin)}–${minToClock(n.startMin + n.durMin)}${n.zones.length ? ' · ' + n.zones.map(zn).join(', ') : ''}`; };
     const b = (before && before.slots || []).filter((s) => s.enabled !== false);
     const a = (after && after.slots || []).filter((s) => s.enabled !== false);
     const key = (s) => [s.product_item, s.day, s.starts_at, s.duration, (s.zones || []).join('/')].join('|');
@@ -781,6 +982,13 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.7.0': [
+      '🎤 <b>Say it</b>: tap the mic in the <b>Scheduler</b> (or next to the command bar) and speak, e.g. “go mow number five rough” or “park all mowers from three to six a.m. tonight for irrigation”. The plan fills in as you talk; nothing is sent until you confirm.',
+      '🚜 <b>Mow orders</b>: “go mow #5 rough”, “mow 12 fairway tonight 8-11pm”, “send Range 2 to the target greens until noon”. Fleet+ adds a one-off run on those zones, pauses that mower’s other runs then, and puts everything back after. Parks (irrigation, events) always win over mows.',
+      '🏷 <b>Zone names</b>: name hole zones like <code>05 Rough</code>, <code>05 Rough L</code>, <code>07 Approach</code>, and say “#5 rough”, “5 and 6 rough”, “front nine roughs”, “hole 12”. A new page checks every zone name and lets you add spoken nicknames.',
+      '💧 <b>Irrigation lockout</b> panel in the Scheduler: pick the hours, the nights (tonight, every night, Sun–Thu), and the whole course, front/back nine or certain holes. On a hole lockout, mowers keep running on the other holes.',
+      '✨ The Scheduler previews as you type, and the old Schedule page is now <b>Week</b> (with mow orders in blue).',
+    ],
     '0.6.0': [
       '🗣 Mower status and errors now use <b>Kress’s own wording</b> for every code (150+ errors, 50+ statuses), so Fleet+ and Kress always agree.',
       '🕒 <b>Time-zone guard</b>: if a mower runs on a different time zone than this computer, Fleet+ still shows and plans for it but won’t send orders from here, so a park window can’t land at the wrong hours.',
@@ -802,7 +1010,7 @@
   const core = {
     VERSION, WHATS_NEW, LOOKAHEAD_DAYS, orderWindows, repeatText, nextOccurrence, parseOrder, planOrder, matchMowers, carveSchedule, occurrences, normalizeMower, fromMapSlot, fromDeviceSlot,
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
-    makeApi, loadFleet, zoneIdsFor, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
+    makeApi, loadFleet, zoneIdsFor, mowersForMow, parseZoneName, conventionName, normalizeSpoken, resolveZones, AREA_WORDS, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
     recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;

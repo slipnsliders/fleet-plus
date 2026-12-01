@@ -1,6 +1,6 @@
 # Fleet+ beta: tester guide
 
-Thanks for testing Fleet+! It's a free add-on for **Kress Fleet** (fleet.kress.com) that gives superintendents one screen for the whole robotic fleet: every map at once, plain-English park orders, stuck-spot patterns, weather, maintenance.
+Thanks for testing Fleet+! It's a free add-on for **Kress Fleet** (fleet.kress.com) that gives superintendents one screen for the whole robotic fleet: every map at once, a plain-English scheduler you can type or speak to, stuck-spot patterns, weather, maintenance.
 
 ## What you need
 - A **Kress Fleet login** for your course (a "Fleet commander" login can send orders; a dealer login can plan only).
@@ -13,7 +13,10 @@ Follow **Install** on the project page: https://github.com/slipnsliders/fleet-pl
 1. **Overview:** does every map and mower show up, with the right status and battery?
 2. **Map:** do your maps look right? Are mowers where you'd expect?
 3. **Schedule:** does the week match what you set in Kress?
-4. **Orders (safe test):** type *“Park all mowers 3-6am tonight for irrigation”* and press **Plan it**. Check **What this blocks** matches your schedule. You can **untick “Send to mowers”** to save it as a plan only.
+4. **Scheduler (safe test):** type *“Park all mowers 3-6am tonight for irrigation”* (the plan appears as you type). Check **What this blocks** matches your schedule. You can **untick “Send to mowers”** to save it as a plan only.
+   - **Zone names:** open ⚙ Settings → 🏷 Zone names. Try the phrase tester with one of your holes (“5 rough”). If nothing matches, see the [naming guide](ZONES.md); renaming happens in Kress → Edit maps.
+   - **Voice:** tap 🎤 and say *“go mow number five rough”* (use one of your own holes). Check that the words and the plan match. On iPhone, use the keyboard's dictation key if there's no 🎤 button. Then **Discard**.
+   - **Irrigation lockout:** in the 💧 panel, pick tonight, your usual hours and one hole, press **Preview lockout**, check it only lists that hole's zones, then **Discard**.
 5. **Orders (real test, when you're ready):** pick a mower that isn't critical, park it for an hour, check the change in Kress, then **Cancel & restore** and check Kress again.
 6. **Maintenance:** do blade hours left match Kress's Maintenance page?
 7. **⚙ Settings → 🩺 Health check:** everything ✅?

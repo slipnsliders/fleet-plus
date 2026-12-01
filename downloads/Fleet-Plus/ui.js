@@ -1,4 +1,4 @@
-/* Fleet+ app — v0.6.0. Needs core.js loaded first (FleetPlusCore).
+/* Fleet+ app — v0.7.0. Needs core.js loaded first (FleetPlusCore).
  * Desktop: full-screen command center with a left menu. Phone: same data, bottom tabs.
  */
 (function () {
@@ -19,14 +19,14 @@
   const rawLoad = async () => { try { if (hasChrome) return (await chrome.storage.local.get(KEY))[KEY] || {}; return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
   const rawSave = async (v) => { try { if (hasChrome) await chrome.storage.local.set({ [KEY]: v }); else localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* blocked */ } };
   const FEATURE_DEFAULTS = { weather: true, history: true, stack: true, chips: true };
-  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, problemsOnly: false };
+  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, problemsOnly: false, zoneAliases: {}, irrigation: null };
   const feat = (k) => (S.features && k in S.features ? S.features[k] : FEATURE_DEFAULTS[k]) !== false;
   let S = Object.assign({}, DEFAULTS);
   let mapsDirty = false;
   /** Save without clobbering what the background worker wrote meanwhile. */
   async function persist() {
     const fresh = Object.assign({}, DEFAULTS, await rawLoad());
-    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, problemsOnly: !!S.problemsOnly });
+    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, problemsOnly: !!S.problemsOnly, zoneAliases: S.zoneAliases || {}, irrigation: S.irrigation || null });
     out.history = C.mergeHistory(fresh.history, S.history);
     const evs = {}; [...(fresh.events || []), ...(S.events || [])].forEach((e) => { evs[e.at + e.text] = e; });
     out.events = Object.values(evs).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 200);
@@ -114,7 +114,7 @@
   .btn{border:0;border-radius:9px;padding:9px 14px;font-size:14px;font-weight:600;cursor:pointer;background:#1f4d2b;color:#fff}
   .btn.ghost{background:#eef1ed;color:#1f4d2b}.btn.danger{background:#fde0de;color:#a3261b}.btn.sm{padding:6px 10px;font-size:13px}.btn:disabled{opacity:.45;cursor:not-allowed}
   .card{background:#fff;border:1px solid #e1e5df;border-radius:12px;padding:14px;margin-bottom:12px}
-  .muted{color:#6b756b;font-size:13px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .muted{color:#6b756b;font-size:13px}.irr summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.irr summary::-webkit-details-marker{display:none}.irrgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px}.irrgrid label{display:flex;flex-direction:column;gap:3px}.irrgrid input,.irrgrid select{width:100%;box-sizing:border-box}.irrsay{margin-top:8px;padding:8px 10px;background:#eef4fb;border-radius:8px;color:#1d4f80;font-size:14px}.chip.sel{background:#1f4d2b;color:#fff;border-color:#1f4d2b}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   .pill{display:inline-block;border-radius:999px;padding:2px 8px;font-size:12px;font-weight:600;background:#eef1ed;color:#445}
   .ok{background:#dcf2e1;color:#1d6b33}.warn{background:#fff1d6;color:#8a5a00}.bad{background:#fde0de;color:#a3261b}.info{background:#e1ecfb;color:#1d4f91}
   .k-mowing{background:#2f8a46}.k-home{background:#3b7dd8}.k-returning{background:#7a5cc7}.k-error{background:#c0392b}.k-offline{background:#9aa39a}
@@ -157,9 +157,16 @@
   .chipx.r{background:#fde0de;color:#a3261b}.chipx.g{background:#eef1ed;color:#445}
   .note{background:#fff8d6;border:1px solid #f0e0a0;border-radius:8px;padding:8px 10px;margin:6px 0;font-size:13px;display:flex;gap:8px;align-items:flex-start}
   .note span{flex:1;white-space:pre-wrap}.note button{border:0;background:none;cursor:pointer;color:#8a5a00}
+  .cmdrow{display:flex;gap:8px;align-items:stretch;margin-top:8px}.cmdrow textarea{flex:1;font-size:17px;min-height:58px}
+  .mic{flex:none;width:58px;border:0;border-radius:12px;background:#1f4d2b;color:#fff;font-size:22px;cursor:pointer}.mic.sm{width:40px;height:38px;font-size:17px;border-radius:9px}
+  .mic.on{background:#c0392b;animation:fpPulse 1s infinite}@keyframes fpPulse{50%{opacity:.55}}
+  .zchip{display:inline-block;background:#e1ecfb;color:#1d4f91;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;margin:2px 4px 2px 0}
+  .pill.mow{background:#e1ecfb;color:#1d4f91}
+  .sched .mw{position:absolute;top:2px;bottom:2px;background:rgba(59,125,216,.42);border:1px solid #3b7dd8;border-radius:3px}
   .sw{display:flex;gap:10px;align-items:flex-start;margin-top:12px;flex-wrap:nowrap;cursor:pointer}.sw input{flex:none}
   .hc{display:grid;grid-template-columns:22px 1fr;gap:6px 8px;font-size:14px;margin:8px 0}
   @media (max-width:819px){
+    .mic{width:64px;font-size:26px}.cmdrow textarea{font-size:17px}
     .app.open{display:flex;flex-direction:column}.main{height:auto;flex:1}.side{display:none}.top{padding:10px 12px}.content{padding:12px;padding-bottom:84px}
     .tabs{display:flex;position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #dde2dc;z-index:4;padding-bottom:env(safe-area-inset-bottom)}
     .tabs button{all:unset;flex:1;text-align:center;padding:9px 0 10px;font-size:12px;color:#566;cursor:pointer}.tabs button b{display:block;font-size:19px;line-height:1.1}
@@ -284,10 +291,9 @@
 
   // ---------- navigation ----------
   const NAV = [
-    ['overview', 'Overview', '◉'], ['map', 'Map', '⌖'], ['issues', 'Issues', '⚠'], ['schedule', 'Schedule', '▦'],
-    ['orders', 'Orders', '✎'], ['care', 'Maintenance', '🔧'], ['log', 'Log', '☰'], ['settings', 'Settings', '⚙'],
+    ['overview', 'Overview', '◉'], ['orders', 'Scheduler', '🎤'], ['map', 'Map', '⌖'], ['issues', 'Issues', '⚠'], ['schedule', 'Week', '▦'], ['care', 'Maintenance', '🔧'], ['log', 'Log', '☰'], ['settings', 'Settings', '⚙'],
   ];
-  const PHONE_TABS = [['overview', 'Now', '◉'], ['orders', 'Orders', '✎'], ['issues', 'Issues', '⚠'], ['map', 'Map', '⌖'], ['more', 'More', '…']];
+  const PHONE_TABS = [['overview', 'Now', '◉'], ['orders', 'Scheduler', '🎤'], ['issues', 'Issues', '⚠'], ['map', 'Map', '⌖'], ['more', 'More', '…']];
   function errorCount() { return allMowers().filter((m) => m.errorCode).length; }
   function navItems() { return fleet && fleet.mode === 'dealer' ? [NAV[0], ['customers', 'Customers', '☷'], ...NAV.slice(1)] : NAV; }
   function renderSide() {
@@ -300,15 +306,15 @@
       <button class="nav" data-close="1"><span>✕</span>Back to Kress</button>
       <div class="foot">${fleet ? `${fleet.mode === 'dealer' ? 'Dealer view' : 'Fleet view'} · ${fleet.actor ? esc(fleet.actor.name || '') : ''}<br>Updated ${C.fmtTime(new Date(fleet.loadedAt))}` : ''}
         <label><input type="checkbox" id="autoOpen" ${S.autoOpen ? 'checked' : ''}> Open Fleet+ first</label></div>`;
-    $('#tabs').innerHTML = PHONE_TABS.map(([k, label, ic]) => `<button data-nav="${k}" class="${(view === k || (k === 'more' && ['more', 'schedule', 'care', 'log', 'customers', 'settings'].includes(view))) ? 'on' : ''}"><b>${ic}</b>${label}${k === 'issues' && ec ? ` (${ec})` : ''}</button>`).join('');
+    $('#tabs').innerHTML = PHONE_TABS.map(([k, label, ic]) => `<button data-nav="${k}" class="${(view === k || (k === 'more' && ['more', 'schedule', 'care', 'log', 'customers', 'settings', 'zones'].includes(view))) ? 'on' : ''}"><b>${ic}</b>${label}${k === 'issues' && ec ? ` (${ec})` : ''}</button>`).join('');
   }
-  const TITLES = { settings: 'Settings', customers: 'Customers', overview: 'Overview', map: 'Map', issues: 'Issues & stuck spots', schedule: 'Schedule', orders: 'Orders', care: 'Maintenance', log: 'Log', more: 'More' };
+  const TITLES = { zones: 'Zone names', settings: 'Settings', customers: 'Customers', overview: 'Overview', map: 'Map', issues: 'Issues & stuck spots', schedule: 'Week', orders: 'Scheduler', care: 'Maintenance', log: 'Log', more: 'More' };
   function renderTop() {
     const scope = fleet && fleet.mode === 'dealer' ? (() => {
       const owners = [...new Set(fleet.mowers.map((m) => m.owner))];
       return `<select id="scope" style="max-width:220px"><option value="">All customers (${fleet.mowers.length})</option>${owners.map((id) => `<option value="${esc(id)}" ${String(id) === String(S.scopeOwner) ? 'selected' : ''}>${esc(ownerName(id))}</option>`).join('')}</select>`;
     })() : '';
-    const bar = !isPhone() && fleet ? `<input id="cmdbar" placeholder="Tell the fleet… (press /)" style="flex:1;max-width:620px">` : '';
+    const bar = !isPhone() && fleet ? `<input id="cmdbar" placeholder="Tell the fleet… “go mow #5 rough” (press /)" style="flex:1;max-width:620px"><button class="mic sm ${listening ? 'on' : ''}" id="micBar" title="Speak a command" aria-label="Speak a command">${listening ? '■' : '🎤'}</button>` : '';
     $('#top').innerHTML = `<h1 style="flex:${bar ? '0 0 auto' : '1'};min-width:120px">${TITLES[view] || ''}</h1>${bar}<span style="flex:1"></span>${scope}<button class="btn ghost sm" id="refresh">${loading ? 'Loading…' : 'Refresh'}</button>${isPhone() ? '<button class="btn ghost sm" id="closeApp">Kress</button>' : ''}`;
   }
 
@@ -479,6 +485,7 @@
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const days = Array.from({ length: 7 }, (_, i) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + i));
     const parks = S.orders.filter((o) => o.action === 'park' && !o.cancelled);
+    const mows = S.orders.filter((o) => o.action === 'mow' && !o.cancelled);
     const groups = mapsInScope().map((mp) => ({ mp, mowers: allMowers().filter((m) => m.map === mp.key) })).filter((g) => g.mowers.length);
     const loose = allMowers().filter((m) => !m.map && m.slots.length);
     if (loose.length) groups.push({ mp: { name: 'Read from mower (no active map)' }, mowers: loose });
@@ -487,6 +494,10 @@
       m.slots.filter((s) => s.enabled).forEach((s) => C.occurrences(s, d, d2).forEach((o) => {
         const a = Math.max(0, (o.a - d) / DAY) * 100; const b = Math.min(1, (o.b - d) / DAY) * 100;
         inner += `<div class="s" style="left:${a}%;width:${b - a}%" title="${C.fmtTime(o.a)}–${C.fmtTime(o.b)}${s.zones.length ? ' · ' + esc(s.zones.map((z) => zname(m, z)).join(', ')) : ''}"></div>`;
+      }));
+      mows.filter((o) => C.mowersForMow(o, [m]).length).forEach((o) => C.orderWindows(o, d, d2).forEach(({ s, e }) => {
+        const a = Math.max(0, (s - d) / DAY) * 100; const b = Math.min(1, (e - d) / DAY) * 100;
+        inner += `<div class="mw" style="left:${a}%;width:${b - a}%" title="${esc(C.orderSummary(o))}"></div>`;
       }));
       parks.filter((o) => touches(o, m)).forEach((o) => C.orderWindows(o, d, d2).forEach(({ s, e }) => {
         const a = Math.max(0, (s - d) / DAY) * 100; const b = Math.min(1, (e - d) / DAY) * 100;
@@ -498,11 +509,11 @@
     if (isPhone()) {
       const d = days[schedDay];
       let h = `<div class="chips">${days.map((x, i) => `<button class="chip ${i === schedDay ? 'on' : ''}" data-schedday="${i}">${i === 0 ? 'Today' : C.DAYNAMES[x.getDay()] + ' ' + x.getDate()}</button>`).join('')}</div>`;
-      h += '<div class="legend"><span><i class="dot" style="background:#7cc48f"></i>mowing slot</span><span><i class="dot" style="background:#e08a80"></i>parked by order</span></div>';
+      h += '<div class="legend"><span><i class="dot" style="background:#7cc48f"></i>mowing slot</span><span><i class="dot" style="background:#e08a80"></i>parked by order</span><span><i class="dot" style="background:#3b7dd8"></i>sent to mow</span></div>';
       groups.forEach((g) => { h += `<h2>${esc(g.mp.name)}</h2><div class="card">${g.mowers.map((m) => `<div style="margin-bottom:10px"><div class="row"><b>${esc(m.name)}</b><span class="muted">${esc(m.model)}</span></div><div class="sched" style="grid-template-columns:1fr"><div class="c">${cellFor(m, d)}</div></div><div class="muted" style="font-size:11px;display:flex;justify-content:space-between"><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>12a</span></div></div>`).join('')}</div>`; });
       return h;
     }
-    let h = '<div class="legend"><span><i class="dot" style="background:#7cc48f"></i>mowing slot</span><span><i class="dot" style="background:#e08a80"></i>parked by a Fleet+ order</span><span><i class="dot" style="background:#c0392b"></i>now</span><span class="muted">Each day runs midnight → midnight; hover a bar for times and zones.</span></div>';
+    let h = '<div class="legend"><span><i class="dot" style="background:#7cc48f"></i>mowing slot</span><span><i class="dot" style="background:#e08a80"></i>parked by a Fleet+ order</span><span><i class="dot" style="background:#3b7dd8"></i>sent to mow by a Fleet+ order</span><span><i class="dot" style="background:#c0392b"></i>now</span><span class="muted">Each day runs midnight → midnight; hover a bar for times and zones.</span></div>';
     h += `<div class="card" style="padding:8px 12px"><div class="sched"><div class="h">Mower</div>${days.map((d, i) => `<div class="h">${i === 0 ? 'Today' : C.DAYNAMES[d.getDay()]} ${d.getMonth() + 1}/${d.getDate()}</div>`).join('')}`;
     groups.forEach((g) => {
       h += `<div class="mh">${esc(g.mp.name)}${g.mp.uid && fleet.mode === 'dealer' ? ` <span class="muted">${esc(ownerName(g.mp.uid))}</span>` : ''}</div>`;
@@ -524,57 +535,201 @@
         <td data-l="Distance">${m.distanceKm != null ? m.distanceKm.toLocaleString() + ' km' : '—'}</td><td data-l="Firmware" class="muted">${esc(m.fw || '—')}</td><td data-l="Last seen">${ago(m.lastSeen)}</td></tr>`).join('')}</tbody></table></div>`;
   }
 
-  // ---------- Orders ----------
-  const EXAMPLES = ['Park all mowers 3-6am tonight for irrigation', 'Skip mowing tomorrow for aerification', 'Hold mowers Saturday 7am-2pm for the member-guest', 'Park zone 3 Friday for topdressing', 'Resume all mowers'];
-  function ctx() {
-    const ms = allMowers(); const zmap = {};
-    ms.forEach((m) => (m.zones || []).forEach((z) => { if (z.name) (zmap[z.name] = zmap[z.name] || new Set()).add(z.id); }));
-    return { names: [...new Set(ms.map((m) => m.name))], models: [...new Set(ms.map((m) => m.model))], owners: fleet ? fleet.owners : [], zones: Object.entries(zmap).map(([name, ids]) => ({ name, ids: [...ids] })) };
+  // ---------- Scheduler (plain English, typed or spoken) ----------
+  const EXAMPLES_BASE = ['Park all mowers 3-6am tonight for irrigation', 'Skip mowing tomorrow for aerification', 'Hold mowers Saturday 7am-2pm for the member-guest', 'Resume all mowers'];
+  function zoneList() {
+    if (!fleet) return [];
+    const out = [];
+    mapsInScope().forEach((mp) => mp.zones.forEach((z) => out.push({ map: mp.key, mapName: mp.name, id: z.id, name: z.name, conv: C.parseZoneName(z.name), aliases: (S.zoneAliases || {})[mp.key + '|' + z.id] || [] })));
+    return out;
   }
+  const sayZone = (c) => `#${c.hole} ${c.area.toLowerCase()}${c.part ? ' ' + ({ L: 'left', R: 'right', F: 'front', B: 'back' }[c.part] || c.part) : ''}`;
+  function examples() {
+    const zl = zoneList(); const conv = zl.filter((z) => z.conv); const ex = [];
+    if (conv.length) {
+      const pick = (a) => conv.find((z) => z.conv.area === a);
+      const r = pick('Rough') || conv[0];
+      ex.push(`Go mow ${sayZone(r.conv).replace(/ (left|right|front|back)$/, '')}`);
+      const f = pick('Fairway'); if (f) ex.push(`Mow #${f.conv.hole} fairway tonight 8-11pm`);
+      ex.push(conv.some((z) => z.conv.hole >= 10) ? 'Park the back nine roughs tomorrow 6-9am for spraying' : `Park ${sayZone(r.conv)} Saturday for an event`);
+    } else if (zl.length) ex.push(`Go mow the ${zl[0].name} for 2 hours`);
+    return [...ex, ...EXAMPLES_BASE];
+  }
+  function ctx() {
+    const ms = allMowers();
+    return { names: [...new Set(ms.map((m) => m.name))], models: [...new Set(ms.map((m) => m.model))], owners: fleet ? fleet.owners : [], zoneList: zoneList() };
+  }
+  const hasSpeech = () => !!(window.SpeechRecognition || window.webkitSpeechRecognition);
   function renderOrders() {
     if (confirmState) return renderConfirm();
     const live = S.orders.filter((o) => ['active', 'upcoming'].includes(C.orderStatus(o))).sort((a, b) => new Date(a.start) - new Date(b.start));
-    let h = `<div class="card"><b>Tell the fleet what to do</b><div class="muted">Plain English: what, when, and why.</div>
-      <textarea id="cmd" placeholder="e.g. Park mowers 3-6am tonight for irrigation">${esc(draft ? draft.raw : '')}</textarea>
-      ${(S.templates || []).length ? `<div class="muted" style="margin-top:6px">Your quick orders</div><div class="chips">${S.templates.map((e, i) => `<span class="chip" style="display:inline-flex;gap:6px"><span data-ex="${esc(e)}">★ ${esc(e)}</span><span data-untpl="${i}" title="Remove" style="opacity:.6">✕</span></span>`).join('')}</div>` : ''}
-      <div class="chips">${EXAMPLES.filter((e) => !(S.templates || []).includes(e)).map((e) => `<button class="chip" data-ex="${esc(e)}">${esc(e)}</button>`).join('')}</div>
-      <div class="muted" style="margin-bottom:8px">Repeats work too: “every Tuesday 5-7am for hand watering”, “weekdays 6-8am until 12/18”.</div>
-      <button class="btn" id="parse">Plan it</button></div>`;
-    if (draft) h += renderDraft(draft);
+    const tpl = S.templates || []; const ex = examples().filter((e) => !tpl.includes(e));
+    let h = `<div class="card"><div class="row"><b style="font-size:16px;flex:1">Tell the fleet what to do</b><a href="#" data-nav="zones" class="muted">🏷 Zone names</a></div>
+      <div class="muted">${hasSpeech() ? 'Type it, or tap 🎤 and say it' : 'Type it, or use your keyboard’s 🎤 to dictate'}: what, where, when, why. Fleet+ shows the plan before anything is sent.</div>
+      <div class="cmdrow"><textarea id="cmd" rows="2" placeholder="e.g. Go mow #5 rough · Park all mowers 3-6am tonight for irrigation">${esc(draft ? draft.raw : '')}</textarea>
+        <button class="mic ${listening ? 'on' : ''}" id="micCmd" title="Speak a command" aria-label="Speak a command">${listening ? '■' : '🎤'}</button></div>
+      <div id="heard" class="muted" style="min-height:18px;margin-top:4px">${listening ? 'Listening… say it like “go mow number five rough”' : ''}</div>
+      ${tpl.length ? `<div class="muted">Your quick orders</div><div class="chips">${tpl.map((e, i) => `<span class="chip" style="display:inline-flex;gap:6px"><span data-ex="${esc(e)}">★ ${esc(e)}</span><span data-untpl="${i}" title="Remove" style="opacity:.6">✕</span></span>`).join('')}</div>` : ''}
+      <div class="chips">${ex.map((e) => `<button class="chip" data-ex="${esc(e)}">${esc(e)}</button>`).join('')}</div>
+      <div class="muted">Repeats work too: “every Tuesday 5-7am for hand watering”, “mow the back nine roughs weekdays 6-9am”.</div></div>
+      <div id="preview">${draft ? renderDraft(draft) : ''}</div>`;
+    h += irrigationPanel();
     h += `<h2>Active & upcoming</h2>${live.length ? live.map(orderCard).join('') : '<div class="muted">No orders.</div>'}`;
     return h;
   }
+  // ---------- Irrigation lockout: a form that writes the plain-English order for you ----------
+  const IRR_DEFAULT = { s: '22:00', e: '05:00', when: 'tonight', days: [0, 1, 2, 3, 4], where: 'all', holes: '', why: 'irrigation', until: '' };
+  const irrState = () => Object.assign({}, IRR_DEFAULT, S.irrigation || {});
+  const clock12 = (v) => { const [H, M] = String(v || '0:0').split(':').map(Number); const ap = H >= 12 ? 'pm' : 'am'; const h = H % 12 || 12; return h + (M ? ':' + String(M).padStart(2, '0') : '') + ap; };
+  function irrigationText(st) {
+    const where = st.where === 'front' ? 'front nine' : st.where === 'back' ? 'back nine' : st.where === 'holes' && st.holes.trim() ? 'holes ' + st.holes.trim().replace(/\s*,\s*|\s+/g, ', ').replace(/#/g, '') : '';
+    const DN = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+    const when = st.when === 'nightly' ? 'every night' : st.when === 'weeknights' ? 'weeknights' : st.when === 'days' && st.days.length ? 'every ' + st.days.slice().sort().map((d) => DN[d]).join(', ') : 'tonight';
+    const until = st.when !== 'tonight' && st.until ? ' until ' + st.until.slice(5).replace('-', '/') : '';
+    const why = { irrigation: 'irrigation', syringe: 'syringing', hand: 'hand watering', wetting: 'wetting agent' }[st.why] || 'irrigation';
+    return `${where ? 'Keep mowers off ' + where : 'Park all mowers'} ${when} ${clock12(st.s)}-${clock12(st.e)}${until} for ${why}`;
+  }
+  function irrigationPanel() {
+    const st = irrState();
+    const live = S.orders.filter((o) => o.category === 'irrigation' && ['active', 'upcoming'].includes(C.orderStatus(o)));
+    const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
+    const DN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    return `<details class="card irr" ${S.irrOpen === false ? '' : 'open'} id="irrBox"><summary><b style="font-size:16px">💧 Irrigation lockout</b> <span class="muted">${live.length ? live.length + ' active/upcoming' : 'keep mowers out while the water runs'}</span></summary>
+      <div class="irrgrid">
+        <label><span class="muted">Off from</span><input type="time" id="irrS" value="${esc(st.s)}"></label>
+        <label><span class="muted">Back on at</span><input type="time" id="irrE" value="${esc(st.e)}"></label>
+        <label><span class="muted">When</span><select id="irrWhen">${opt('tonight', st.when, 'Tonight only')}${opt('nightly', st.when, 'Every night')}${opt('weeknights', st.when, 'Sun–Thu nights')}${opt('days', st.when, 'Pick nights…')}</select></label>
+        <label><span class="muted">Where</span><select id="irrWhere">${opt('all', st.where, 'Whole course (park all)')}${opt('front', st.where, 'Front nine')}${opt('back', st.where, 'Back nine')}${opt('holes', st.where, 'Certain holes…')}</select></label>
+        <label><span class="muted">Why</span><select id="irrWhy">${opt('irrigation', st.why, 'Irrigation cycle')}${opt('syringe', st.why, 'Syringing')}${opt('hand', st.why, 'Hand watering')}${opt('wetting', st.why, 'Wetting agent')}</select></label>
+        ${st.when !== 'tonight' ? `<label><span class="muted">Until (optional)</span><input type="date" id="irrUntil" value="${esc(st.until)}"></label>` : ''}
+      </div>
+      ${st.when === 'days' ? `<div class="chips" style="margin-top:6px">${DN.map((d, i) => `<button class="chip ${st.days.includes(i) ? 'sel' : ''}" data-irrday="${i}">${d} night</button>`).join('')}</div>` : ''}
+      ${st.where === 'holes' ? `<label style="display:block;margin-top:6px"><span class="muted">Holes being watered</span><input id="irrHoles" value="${esc(st.holes)}" placeholder="e.g. 3, 5, 12" style="width:100%"></label>` : ''}
+      <div class="muted" style="margin-top:8px">${st.where === 'all' ? 'Every mower stays docked.' : 'Mowers keep running on the other holes; only those zones come out of their runs.'} Fleet+ puts the schedule back when the water’s off.</div>
+      <div class="irrsay">“${esc(irrigationText(st))}”</div>
+      <div class="row" style="margin-top:8px"><button class="btn" id="irrGo">Preview lockout</button>${live.length ? `<span class="muted">Current: ${live.map((o) => esc(C.orderSummary(o))).join(' · ')}</span>` : ''}</div>
+    </details>`;
+  }
+  function zoneChips(o) {
+    const refs = o.targets.zoneRefs || [];
+    if (!refs.length) return '';
+    const byMap = {}; refs.forEach((r) => { (byMap[r.map] = byMap[r.map] || []).push(r.name); });
+    const showMap = Object.keys(byMap).length > 1 || mapsInScope().length > 1;
+    return `<div style="margin-top:6px">${Object.entries(byMap).map(([mk, names]) => names.map((n) => `<span class="zchip">${esc(n)}${showMap ? ' · ' + esc((fleet.maps[mk] || {}).name || '') : ''}</span>`).join('')).join('')}</div>`;
+  }
   function renderDraft(o) {
     const plan = C.planOrder(o, allMowers()); const s = new Date(o.start); const e = new Date(o.end); const t = o.targets;
+    const mow = o.action === 'mow';
     const who = t.all ? 'All mowers' : [...t.names, ...t.models].join(', ');
-    const zoneTxt = t.zoneNames && t.zoneNames.length ? t.zoneNames.join(', ') : t.zones.length ? 'zone ' + t.zones.join(', ') : '';
-    let h = `<div class="card" id="draftCard" style="border-color:#1f4d2b"><div class="row"><span class="pill ${o.action === 'park' ? 'warn' : 'ok'}">${o.action === 'park' ? 'PARK' : 'RESUME'}</span><b>${esc(who)}${zoneTxt ? ' · ' + esc(zoneTxt) : ''}</b></div>
-      <div style="margin:6px 0">${esc(o.repeat ? 'Repeats ' + C.repeatText(o.repeat) + ' · next: ' + C.fmtWindow(s, e) : C.fmtWindow(s, e))}</div><div class="muted">Why: ${esc(o.reason || '— (add “for …” so the crew knows)')}</div>
+    const zoneTxt = t.zoneLabel || (t.zoneNames && t.zoneNames.length ? t.zoneNames.join(', ') : t.zones.length ? 'zone ' + t.zones.join(', ') : '');
+    const head = mow || (o.action === 'park' && zoneTxt) ? `${zoneTxt || 'Usual zones'}${t.names.length || t.models.length ? ' · ' + who : ''}` : `${who}${zoneTxt ? ' · ' + zoneTxt : ''}`;
+    const pill = mow ? '<span class="pill mow">MOW</span>' : o.action === 'park' ? `<span class="pill warn">${zoneTxt ? 'KEEP OFF' : 'PARK'}</span>` : '<span class="pill ok">RESUME</span>';
+    let h = `<div class="card" id="draftCard" style="border-color:#1f4d2b"><div class="row">${pill}<b style="font-size:16px">${esc(head)}</b></div>${zoneChips(o)}
+      <div style="margin:8px 0 4px">${esc(o.repeat ? 'Repeats ' + C.repeatText(o.repeat) + ' · next: ' + C.fmtWindow(s, e) : C.fmtWindow(s, e))}</div>
+      ${!mow || o.reason ? `<div class="muted">Why: ${esc(o.reason || '— (add “for …” so the crew knows)')}</div>` : ''}
       ${o.notes.length ? `<ul>${o.notes.map((n) => `<li class="muted">${esc(n)}</li>`).join('')}</ul>` : ''}
-      ${!o.understood ? '<div class="banner warn" style="margin-top:8px">I didn’t find a day, time or reason. Check the window.</div>' : ''}`;
-    if (o.action === 'park') {
-      h += o.repeat ? '<h2>What this blocks (next 7 days)</h2>' : `<div class="row" style="margin-top:8px"><label style="flex:1;min-width:150px"><span class="muted">Start</span><br><input type="datetime-local" id="ds" value="${toLocalInput(s)}" style="width:100%"></label><label style="flex:1;min-width:150px"><span class="muted">End</span><br><input type="datetime-local" id="de" value="${toLocalInput(e)}" style="width:100%"></label></div><h2>What this blocks</h2>`;
-      if (!plan.mowers) h += '<div class="muted">No mowers match. Check names or the customer filter.</div>';
+      ${!o.understood ? `<div class="banner warn" style="margin-top:8px">${mow ? 'I didn’t find a zone or mower to send. Try “go mow #5 rough”.' : 'I didn’t find a day, time or reason. Check the window.'}</div>` : ''}`;
+    if (o.action === 'park' || mow) {
+      h += o.repeat ? `<h2>${mow ? 'Who goes' : 'What this blocks'} (next 7 days)</h2>` : `<div class="row" style="margin-top:8px"><label style="flex:1;min-width:150px"><span class="muted">Start</span><br><input type="datetime-local" id="ds" value="${toLocalInput(s)}" style="width:100%"></label><label style="flex:1;min-width:150px"><span class="muted">End</span><br><input type="datetime-local" id="de" value="${toLocalInput(e)}" style="width:100%"></label></div><h2>${mow ? 'Who goes' : 'What this blocks'}</h2>`;
+      if (mow) {
+        const zn = (m, ids) => ids.map((id) => { const z = (m.zones || []).find((x) => x.id === id); return z ? z.name : 'zone ' + id; }).join(', ');
+        if (!plan.mowers) h += `<div class="muted">${(t.zoneRefs || []).length ? 'No mower is assigned to that map.' : 'Name a zone (“#5 rough”) or a mower.'}</div>`;
+        else h += `<ul>${plan.rows.map((r) => `<li><b>${esc(r.mower.name)}</b> <span class="muted">(${esc(r.mower.model)})</span> → ${esc(zn(r.mower, r.mowZones))}${r.conflicts.length ? ` <span class="muted">· its other runs then are paused (${r.minutesBlocked} min)</span>` : ''}${r.mower.errorCode ? ` <span class="pill bad">${esc(C.statusText(r.mower))}</span>` : !r.mower.online ? ' <span class="pill">offline</span>' : ''}</li>`).join('')}</ul>`;
+      } else if (!plan.mowers) h += '<div class="muted">No mowers match. Check names or the customer filter.</div>';
       else {
         h += `<div class="muted">${plan.mowers} mower(s) · ${plan.affected} have runs in this window · ${Math.round(plan.minutesBlocked / 6) / 10} mower-hours blocked</div><ul>`;
-        plan.rows.forEach((r) => { h += r.conflicts.length ? `<li><b>${esc(r.mower.name)}</b> <span class="muted">(${esc(r.mower.model)})</span>: ${r.conflicts.map((c) => `${esc(C.fmtSlot(c.slot))} (${c.overlapMin} min)`).join('; ')}</li>` : `<li>${esc(r.mower.name)} <span class="muted">— nothing scheduled then</span></li>`; });
+        plan.rows.forEach((r) => { h += r.conflicts.length ? `<li><b>${esc(r.mower.name)}</b> <span class="muted">(${esc(r.mower.model)})</span>: ${r.conflicts.map((c) => { const zs = (c.slot.zones || []).map((id) => { const z = (r.mower.zones || []).find((x) => x.id === id); return z ? z.name : 'zone ' + id; }); return `${esc(C.DAYNAMES[c.slot.day] + ' ' + C.minToClock(c.slot.startMin) + '–' + C.minToClock(c.slot.startMin + c.slot.durMin))}${zs.length ? ' · ' + esc(zs.join(', ')) : ''} (${c.overlapMin} min)`; }).join('; ')}</li>` : `<li>${esc(r.mower.name)} <span class="muted">— nothing scheduled then</span></li>`; });
         h += '</ul>';
       }
       const tooLong = e - s > C.LOOKAHEAD_DAYS * DAY;
       const off = plan.rows.map((r) => r.mower).filter((m) => C.tzGap(m, s));
       if (off.length) h += `<div class="banner warn" style="margin-top:8px">🕒 ${esc(off.map((m) => m.name).join(', '))} run${off.length === 1 ? 's' : ''} on ${esc(off[0].tz)} time, ${Math.abs(C.tzGap(off[0], s) / 60)} h ${C.tzGap(off[0], s) > 0 ? 'ahead of' : 'behind'} this computer. Times here are this computer’s, so Fleet+ won’t send this order to ${off.length === 1 ? 'that mower' : 'those mowers'}. Send it from a computer on the course’s time zone.</div>`;
-      if (canApply()) h += tooLong ? `<div class="banner warn" style="margin-top:8px">Windows longer than ${C.LOOKAHEAD_DAYS} days can’t be sent automatically (schedules repeat weekly). Pause the map in Kress instead.</div>` : `<label class="row" style="margin-top:10px"><input type="checkbox" id="apply" ${o.apply !== false ? 'checked' : ''}> Send to mowers (edits the map schedule, puts it back when the window ends)</label>`;
+      if (canApply()) h += tooLong ? `<div class="banner warn" style="margin-top:8px">Windows longer than ${C.LOOKAHEAD_DAYS} days can’t be sent automatically (schedules repeat weekly). Pause the map in Kress instead.</div>` : `<label class="row" style="margin-top:10px;flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" id="apply" style="margin-top:3px;flex:none" ${o.apply !== false ? 'checked' : ''}> ${mow ? 'Send to mowers (adds a one-off run on those zones, pauses their other runs then, puts everything back after)' : 'Send to mowers (edits the map schedule, puts it back when the window ends)'}</label>`;
       else h += '<div class="muted" style="margin-top:8px">Dealer view: plan only. Sign in with the course’s Fleet login to send orders.</div>';
     }
-    h += `<div class="row" style="margin-top:12px"><button class="btn" id="save" ${busy ? 'disabled' : ''}>${o.action === 'resume' ? 'Resume' : 'Save order'}</button><button class="btn ghost" id="copy">Copy for crew</button><button class="btn ghost" id="savetpl" title="Keep this wording as a one-tap quick order">★ Quick order</button><button class="btn ghost" id="discard">Discard</button></div></div>`;
+    h += `<div class="row" style="margin-top:12px"><button class="btn" id="save" ${busy || (mow && !plan.mowers) ? 'disabled' : ''}>${o.action === 'resume' ? 'Resume' : mow ? 'Review & send' : 'Save order'}</button><button class="btn ghost" id="copy">Copy for crew</button><button class="btn ghost" id="savetpl" title="Keep this wording as a one-tap quick order">★ Quick order</button><button class="btn ghost" id="discard">Discard</button></div></div>`;
     return h;
   }
+
+  // ---------- voice ----------
+  let listening = false; let rec = null;
+  function stopVoice() { try { if (rec) rec.stop(); } catch (e) { /* ignore */ } }
+  /** Speak into a box (Web Speech API: Chrome, Edge, Safari). Interim words show live; the plan updates as you talk. */
+  function startVoice(box, onDone) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { toast(isPhone() ? 'Tap the 🎤 on your keyboard to dictate' : 'Voice needs Chrome, Edge or Safari. You can still type.'); if (box) box.focus(); return; }
+    if (listening) { stopVoice(); return; }
+    rec = new SR(); rec.lang = navigator.language || 'en-US'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+    let finalText = '';
+    listening = true; paintMic();
+    rec.onresult = (ev) => {
+      let interim = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) { const r = ev.results[i]; if (r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript; }
+      const txt = (finalText + ' ' + interim).replace(/\s+/g, ' ').trim();
+      if (box) box.value = txt;
+      const heard = $('#heard'); if (heard) heard.textContent = '“' + txt + '”';
+      if (box && box.id === 'cmd') livePreview(txt);
+    };
+    rec.onerror = (ev) => {
+      listening = false; paintMic();
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') toast('Microphone blocked. Allow it for fleet.kress.com (address bar), or use your keyboard’s 🎤.');
+      else if (ev.error === 'no-speech') toast('Didn’t hear anything. Tap 🎤 and try again.');
+      else if (ev.error !== 'aborted') toast('Voice error: ' + ev.error);
+    };
+    rec.onend = () => { listening = false; paintMic(); const txt = box ? box.value.trim() : finalText.trim(); if (txt && onDone) onDone(txt); };
+    try { rec.start(); } catch (e) { listening = false; paintMic(); toast('Couldn’t start the microphone.'); }
+  }
+  function paintMic() {
+    root.querySelectorAll('#micCmd,#micBar').forEach((b) => { b.classList.toggle('on', listening); b.textContent = listening ? '■' : '🎤'; });
+    const heard = $('#heard'); if (heard && listening && !heard.textContent) heard.textContent = 'Listening… say it like “go mow number five rough”';
+  }
+  let previewTimer = null;
+  function livePreview(txt) {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => {
+      txt = (txt || '').trim();
+      draft = txt ? Object.assign(C.parseOrder(txt, new Date(), ctx()), { scopeOwner: S.scopeOwner || '', apply: canApply() }) : null;
+      const p = $('#preview'); if (!p) return;
+      p.innerHTML = draft ? renderDraft(draft) : '';
+      bind();
+      if (scrollToDraft) { scrollToDraft = false; const d = $('#draftCard'); if (d) d.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+    }, 220);
+  }
+
+  // ---------- 🏷 Zone names ----------
+  function suggestName(name) {
+    const n = ' ' + String(name).toLowerCase() + ' ';
+    const hm = n.match(/(\d{1,2})/); if (!hm) return null;
+    const area = Object.keys(C.AREA_WORDS).find((a) => C.AREA_WORDS[a].some((w) => n.includes(w)));
+    if (!area) return null;
+    const side = /\b(left|l)\b/.test(n) ? ' L' : /\b(right|r)\b/.test(n) ? ' R' : '';
+    return String(Number(hm[1])).padStart(2, '0') + ' ' + area + side;
+  }
+  function renderZones() {
+    const maps = mapsInScope();
+    const zl = zoneList(); const nConv = zl.filter((z) => z.conv).length;
+    let h = `<div class="card"><b style="font-size:15px">🏷 Name zones so you can say them</b>
+      <p style="margin:8px 0">In Kress (Maps → your map → Detailed Settings → Areas), name each hole zone <b>two-digit hole + area</b>, with an optional side: <code>05 Rough</code> · <code>05 Rough L</code> · <code>07 Approach</code> · <code>12 Tee</code>. Two digits keep Kress’s list in hole order.</p>
+      <p class="muted" style="margin:6px 0">Then say or type: “go mow #5 rough” · “mow 5 and 6 rough” · “park the back nine roughs” · “mow 5 rough left” · “park hole 12 Saturday”. Area words: Tee · Fairway · Rough · Approach · Collar · Surround · Bank · Native · Green (“fringe” = Collar, “fescue” = Native). Keep landmark names like Range Landing or Event Lawn and say them by name, or give any zone a nickname below.</p>
+      <div class="row" style="margin-top:8px"><input id="zoneTest" placeholder="Try a phrase: #5 rough, front nine roughs, big lawn" style="flex:1;min-width:220px"></div><div id="zoneTestOut" class="muted" style="margin-top:6px">${nConv}/${zl.length} zones follow the convention.</div></div>`;
+    for (const mp of maps) {
+      h += `<div class="card" style="padding:8px 14px"><div class="row" style="margin:4px 0 6px"><b>${esc(mp.name)}</b><span class="muted">${esc(mp.locationName || '')} · ${mp.zones.length} zones</span></div>
+        <table class="resp"><thead><tr><th>Zone in Kress</th><th>Fleet+ reads it as</th><th>Say</th><th>Nicknames (comma-separated)</th></tr></thead><tbody>
+        ${mp.zones.map((z) => { const c = C.parseZoneName(z.name); const sug = c ? null : suggestName(z.name); const key = mp.key + '|' + z.id; return `<tr><td data-l="Zone"><b>${esc(z.name)}</b></td>
+          <td data-l="Reads as">${c ? `<span class="pill ok">Hole ${c.hole} · ${c.area}${c.part ? ' · ' + c.part : ''}</span>` : `<span class="pill">Landmark</span>${sug ? ` <span class="muted">rename to <code>${esc(sug)}</code>?</span>` : ''}`}</td>
+          <td data-l="Say" class="muted">“${esc(c ? sayZone(c) : z.name.toLowerCase())}”</td>
+          <td data-l="Nicknames"><input data-alias="${esc(key)}" value="${esc(((S.zoneAliases || {})[key] || []).join(', '))}" placeholder="e.g. big lawn" style="width:100%"></td></tr>`; }).join('')}</tbody></table></div>`;
+    }
+    if (!maps.length) h += '<div class="muted">No active maps.</div>';
+    return h;
+  }
+
   function renderConfirm() {
     const cs = confirmState;
     let h = `<div class="card" style="border-color:#a3261b;max-width:760px"><b style="font-size:16px">${esc(cs.title)}</b><div class="muted" style="margin:4px 0 12px">${esc(cs.subtitle)}</div>`;
     const changes = cs.preview.filter((r) => r.kind === 'apply' || r.kind === 'restore');
     if (!changes.length) h += '<div class="muted">No schedule changes needed right now.</div>';
-    changes.forEach((r) => { h += `<div style="margin-bottom:10px"><b>${esc(r.mapName)}</b> <span class="pill ${r.kind === 'apply' ? 'warn' : 'ok'}">${r.kind === 'apply' ? 'edit' : 'restore'}</span><div class="diff">${esc(C.describeChange(r.before, r.after, fleet).join('\n') || '(slot order only)')}</div></div>`; });
+    changes.forEach((r) => { h += `<div style="margin-bottom:10px"><b>${esc(r.mapName)}</b> <span class="pill ${r.kind === 'apply' ? 'warn' : 'ok'}">${r.kind === 'apply' ? 'edit' : 'restore'}</span><div class="diff">${esc(C.describeChange(r.before, r.after, fleet, r.key).join('\n') || '(slot order only)')}</div></div>`; });
     cs.preview.filter((r) => r.kind === 'conflict' || r.kind === 'error').forEach((r) => { h += `<div class="banner bad">${esc(r.mapName)}: ${esc(r.note)}</div>`; });
     if (cs.later) h += `<div class="banner info">${esc(cs.later)}</div>`;
     return h + `<div class="row"><button class="btn" id="confirm" ${busy ? 'disabled' : ''}>${busy ? 'Sending…' : esc(cs.okLabel)}</button><button class="btn ghost" id="back" ${busy ? 'disabled' : ''}>Back</button></div></div>`;
@@ -610,7 +765,7 @@
   function renderSettings() {
     const sw = (k, label, hint) => `<label class="sw"><input type="checkbox" data-feat="${k}" ${feat(k) ? 'checked' : ''} style="margin-top:3px"><span><b>${label}</b><div class="muted">${hint}</div></span></label>`;
     return `<div class="card"><b style="font-size:15px">🧰 Fleet+ ${VERSION}</b> <span class="muted">· ${hasChrome ? 'Chrome extension' : 'phone / bookmark edition'}</span>
-      <div class="row" style="margin-top:10px"><button class="btn ghost sm" data-tool="new">✨ What's new</button><button class="btn ghost sm" data-tool="health">🩺 Health check</button><button class="btn ghost sm" data-tool="backup">💾 Back up / restore</button><button class="btn ghost sm" data-tool="bug">🐞 Report a problem</button><button class="btn ghost sm" data-tool="idea">💡 Suggest an idea</button><button class="btn ghost sm" data-tool="defaults">↺ All switches to default</button></div>
+      <div class="row" style="margin-top:10px"><button class="btn ghost sm" data-tool="new">✨ What's new</button><button class="btn ghost sm" data-tool="health">🩺 Health check</button><button class="btn ghost sm" data-tool="backup">💾 Back up / restore</button><button class="btn ghost sm" data-nav="zones">🏷 Zone names</button><button class="btn ghost sm" data-tool="bug">🐞 Report a problem</button><button class="btn ghost sm" data-tool="idea">💡 Suggest an idea</button><button class="btn ghost sm" data-tool="defaults">↺ All switches to default</button></div>
       <div class="muted" style="margin-top:8px">Beta: thanks for testing! Reports open a short form on GitHub (free account). Your name, customers and locations are left out.</div></div>
       <div class="card"><b style="font-size:15px">Features</b>
       ${sw('weather', '🌤 Weather & suggestions', 'Forecast on Overview with one-tap park suggestions for frost and heavy rain (Open-Meteo).')}
@@ -665,7 +820,7 @@
     window.open('https://github.com/slipnsliders/fleet-plus/issues/new?labels=bug&title=' + encodeURIComponent('Bug: ') + '&body=' + encodeURIComponent(body), '_blank');
   }
   function backupCode() {
-    const data = { v: 1, at: new Date().toISOString(), from: VERSION, orders: S.orders, templates: S.templates || [], history: S.history || [], notes: S.notes || {}, features: S.features || {}, author: S.author };
+    const data = { v: 1, at: new Date().toISOString(), from: VERSION, orders: S.orders, templates: S.templates || [], history: S.history || [], notes: S.notes || {}, features: S.features || {}, author: S.author, zoneAliases: S.zoneAliases || {} };
     return 'FP1:' + btoa(unescape(encodeURIComponent(JSON.stringify(data))));
   }
   function openBackup() {
@@ -685,6 +840,7 @@
       S.templates = [...new Set([...(S.templates || []), ...(data.templates || [])])].slice(0, 20);
       S.history = C.mergeHistory(S.history, data.history);
       S.notes = S.notes || {};
+      S.zoneAliases = Object.assign({}, data.zoneAliases || {}, S.zoneAliases || {});
       Object.entries(data.notes || {}).forEach(([u, list]) => { const have = new Set((S.notes[u] || []).map((n) => n.id)); S.notes[u] = [...(S.notes[u] || []), ...list.filter((n) => !have.has(n.id))]; });
       await persist();
       modal = null; banner = { cls: 'ok', text: `Restored: ${(data.orders || []).length} orders, ${(data.history || []).length} errors, notes on ${Object.keys(data.notes || {}).length} mower(s). Orders that send to mowers will sync next time Fleet+ refreshes.` };
@@ -722,7 +878,7 @@
       ${hasChrome ? `<label class="row" style="margin-top:8px"><input type="checkbox" id="alerts" ${S.alerts !== false ? 'checked' : ''}> Desktop alert when a mower gets stuck or errors (checks every 10 min while Chrome is open; first allow alerts in the Fleet+ toolbar pop-up)</label>` : ''}</div>`;
   }
   function renderMore() {
-    return `<div class="card" style="padding:4px 0">${[['schedule', '▦ Schedule', 'Every mower’s week, with park orders'], ['care', '⚙ Maintenance', 'Blades, charge cycles, firmware'], ['log', '☰ Log', 'Schedule changes and all orders'], ['settings', '⚙ Settings', 'Switches, ✨ what’s new, 🩺 health check, 💾 backup']].map(([k, a, b]) => `<div class="mrow" style="grid-template-columns:1fr" data-nav="${k}"><div><b>${a}</b><div class="muted">${b}</div></div></div>`).join('')}</div>
+    return `<div class="card" style="padding:4px 0">${[['schedule', '▦ Week', 'Every mower’s week, with park and mow orders'], ['zones', '🏷 Zone names', 'Name zones so you can say “go mow #5 rough”'], ['care', '⚙ Maintenance', 'Blades, charge cycles, firmware'], ['log', '☰ Log', 'Schedule changes and all orders'], ['settings', '⚙ Settings', 'Switches, ✨ what’s new, 🩺 health check, 💾 backup']].map(([k, a, b]) => `<div class="mrow" style="grid-template-columns:1fr" data-nav="${k}"><div><b>${a}</b><div class="muted">${b}</div></div></div>`).join('')}</div>
       ${fleet.mode === 'dealer' ? '<div class="card" style="padding:4px 0"><div class="mrow" style="grid-template-columns:1fr" data-nav="customers"><div><b>☷ Customers</b><div class="muted">Health of every customer fleet</div></div></div></div>' : ''}`;
   }
 
@@ -731,7 +887,7 @@
     renderSide(); renderTop();
     let body = banners();
     if (!fleet && loading) body += '<div class="muted">Loading your fleet…</div>';
-    else if (fleet) body += ({ settings: renderSettings, customers: renderCustomers, overview: renderOverview, map: renderMap, issues: renderIssues, schedule: renderSchedule, orders: renderOrders, care: renderCare, log: renderLog, more: renderMore }[view] || renderOverview)();
+    else if (fleet) body += ({ zones: renderZones, settings: renderSettings, customers: renderCustomers, overview: renderOverview, map: renderMap, issues: renderIssues, schedule: renderSchedule, orders: renderOrders, care: renderCare, log: renderLog, more: renderMore }[view] || renderOverview)();
     $('#content').innerHTML = body;
     $('#drawerHost').innerHTML = renderDrawer();
     $('#modalHost').innerHTML = renderModal();
@@ -781,7 +937,12 @@
     on('[data-schedday]', 'click', (el) => { schedDay = Number(el.dataset.schedday); render(); });
     on('[data-orderfor]', 'click', (el) => { drawer = null; draft = null; view = 'orders'; render(); const c = $('#cmd'); c.value = `Park ${el.dataset.orderfor} `; c.focus(); });
     // orders
-    on('[data-ex]', 'click', (el) => { $('#cmd').value = el.dataset.ex; });
+    on('[data-ex]', 'click', (el) => { const c = $('#cmd'); c.value = el.dataset.ex; livePreview(c.value); scrollToDraft = true; });
+    on('#cmd', 'input', (el) => livePreview(el.value));
+    on('#micCmd', 'click', () => startVoice($('#cmd'), () => { livePreview($('#cmd').value); setTimeout(() => { const d = $('#draftCard'); if (d) d.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 300); }));
+    on('#micBar', 'click', () => startVoice($('#cmdbar'), (txt) => planText(txt)));
+    on('[data-alias]', 'change', (el) => { S.zoneAliases = Object.assign({}, S.zoneAliases); const v = el.value.split(',').map((x) => x.trim()).filter(Boolean); if (v.length) S.zoneAliases[el.dataset.alias] = v; else delete S.zoneAliases[el.dataset.alias]; persist(); toast('Nickname saved'); });
+    on('#zoneTest', 'input', (el) => { const out = $('#zoneTestOut'); const r = C.resolveZones(C.normalizeSpoken(el.value), zoneList()); out.innerHTML = !el.value.trim() ? '' : r.refs.length ? '→ ' + r.refs.map((x) => `<span class="zchip">${esc(x.name)} · ${esc((fleet.maps[x.map] || {}).name || '')}</span>`).join('') : esc(r.missing || 'No zones match that.'); });
     on('[data-untpl]', 'click', (el) => { S.templates.splice(Number(el.dataset.untpl), 1); persist(); render(); });
     on('#savetpl', 'click', () => { S.templates = [...new Set([draft.raw, ...(S.templates || [])])].slice(0, 12); persist(); toast('Saved as a quick order'); render(); });
     const planText = (txt) => { if (!txt) return; draft = C.parseOrder(txt, new Date(), ctx()); draft.scopeOwner = S.scopeOwner || ''; draft.apply = canApply(); confirmState = null; scrollToDraft = true; go('orders'); };
@@ -805,8 +966,16 @@
     on('#noteText', 'keydown', (el, e) => { if (e.key === 'Enter') { e.preventDefault(); const b = root.querySelector('[data-addnote]'); if (b) b.click(); } });
     on('[data-delnote]', 'click', (el) => { if (!confirm('Delete this note?')) return; Object.keys(S.notes || {}).forEach((u) => { S.notes[u] = S.notes[u].filter((n) => n.id !== el.dataset.delnote); if (!S.notes[u].length) delete S.notes[u]; }); persist(); render(); });
     on('[data-pinnote]', 'click', (el) => { Object.values(S.notes || {}).forEach((list) => list.forEach((n) => { if (n.id === el.dataset.pinnote) n.pin = !n.pin; })); persist(); render(); });
-    const parse = () => { const txt = $('#cmd').value.trim(); if (!txt) return; draft = C.parseOrder(txt, new Date(), ctx()); draft.scopeOwner = S.scopeOwner || ''; draft.apply = canApply(); scrollToDraft = true; render(); };
+    const parse = () => { const txt = $('#cmd').value.trim(); if (!txt) return; draft = C.parseOrder(txt, new Date(), ctx()); draft.scopeOwner = S.scopeOwner || ''; draft.apply = canApply(); scrollToDraft = true; render(); const c = $('#cmd'); if (c && !isPhone()) { c.focus(); c.setSelectionRange(c.value.length, c.value.length); } };
     on('#parse', 'click', parse);
+    const irrSet = (k, v, rerender = true) => { S.irrigation = Object.assign(irrState(), { [k]: v }); persist(); if (rerender) render(); };
+    on('#irrS', 'change', (el) => irrSet('s', el.value)); on('#irrE', 'change', (el) => irrSet('e', el.value));
+    on('#irrWhen', 'change', (el) => irrSet('when', el.value)); on('#irrWhere', 'change', (el) => irrSet('where', el.value));
+    on('#irrWhy', 'change', (el) => irrSet('why', el.value)); on('#irrUntil', 'change', (el) => irrSet('until', el.value));
+    on('#irrHoles', 'change', (el) => irrSet('holes', el.value));
+    on('[data-irrday]', 'click', (el) => { const d = Number(el.dataset.irrday); const ds = irrState().days; irrSet('days', ds.includes(d) ? ds.filter((x) => x !== d) : ds.concat(d)); });
+    on('#irrBox', 'toggle', (el) => { S.irrOpen = el.open; });
+    on('#irrGo', 'click', () => { const h = $('#irrHoles'); if (h) S.irrigation = Object.assign(irrState(), { holes: h.value }); const txt = irrigationText(irrState()); draft = Object.assign(C.parseOrder(txt, new Date(), ctx()), { scopeOwner: S.scopeOwner || '', apply: canApply() }); scrollToDraft = true; persist(); render(); });
     on('#cmd', 'keydown', (el, e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); parse(); } });
     on('#ds', 'change', (el) => { const v = new Date(el.value); if (!isNaN(v)) { draft.start = v.toISOString(); render(); } });
     on('#de', 'change', (el) => { const v = new Date(el.value); if (!isNaN(v)) { draft.end = v.toISOString(); render(); } });

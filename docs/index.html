@@ -1,6 +1,6 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Fleet+ for Kress Fleet (beta)</title>
-<meta name="description" content="One screen for your whole robotic mower fleet on Kress Fleet: every map, plain-English park orders, stuck-spot patterns, weather and maintenance.">
+<meta name="description" content="One screen for your whole robotic mower fleet on Kress Fleet: every map, a plain-English scheduler you can talk to, stuck-spot patterns, weather and maintenance.">
 <style>
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;color:#1b1f1b;background:#f3f5f2;line-height:1.5}
 .wrap{max-width:1040px;margin:0 auto;padding:20px}
@@ -25,7 +25,9 @@ ol li{margin:6px 0}.muted{color:#6b756b;font-size:14px}code{background:#eef1ed;p
 <h2>What it does</h2>
 <div class="feat">
 <div><b>🗺 Every map at once</b>Overview and maps for all your locations, with mowers, base stations, no-go areas.</div>
-<div><b>✎ Plain-English orders</b>Park for irrigation, aerification, events, frost. One-off or repeating. Shows exactly what it blocks, sends after you confirm, puts the schedule back after.</div>
+<div><b>🎤 Plain-English scheduler</b>Type or say it: “go mow #5 rough”, “park all mowers 3-6am tonight for irrigation”. Mow, park or keep off zones, one-off or repeating. Shows exactly what changes, sends after you confirm, puts the schedule back after.</div>
+<div><b>💧 Irrigation lockout</b>Pick the hours, the nights and the holes. Mowers stay off while the water runs and keep mowing everywhere else.</div>
+<div><b>🏷 Zone names</b>Name zones like <code>05 Rough</code> and say any hole and area. <a href="https://github.com/slipnsliders/fleet-plus/blob/main/ZONES.md">Naming guide</a>.</div>
 <div><b>📍 Stuck-spot finder</b>“Hole 7: 7× stuck at the greenside bunker, mostly early morning.” Export to Google Earth.</div>
 <div><b>▦ Week schedule</b>Every mower on every map, with park orders on top.</div>
 <div><b>🌤 Weather</b>Frost and heavy-rain warnings with one-tap park suggestions.</div>
@@ -34,6 +36,9 @@ ol li{margin:6px 0}.muted{color:#6b756b;font-size:14px}code{background:#eef1ed;p
 
 <h2>Screenshots <span class="muted">(sample course)</span></h2>
 <div class="shots">
+<figure><img src="img/06-desktop-scheduler-mow.png" alt="Scheduler"><figcaption>Say it: “go mow number five rough”</figcaption></figure>
+<figure><img src="img/06d-desktop-irrigation-lockout.png" alt="Irrigation lockout"><figcaption>Irrigation lockout: hours, nights, holes</figcaption></figure>
+<figure><img src="img/06c-desktop-zone-names.png" alt="Zone names"><figcaption>Zone names check and phrase tester</figcaption></figure>
 <figure><img src="img/01-desktop-overview.png" alt="Overview"><figcaption>Overview: every map, weather, orders, warning chips</figcaption></figure>
 <figure><img src="img/02-desktop-all-maps.png" alt="All maps"><figcaption>All maps with mowers and stuck spots</figcaption></figure>
 <figure><img src="img/04-desktop-issues-stuck-spots.png" alt="Stuck spots"><figcaption>Stuck-spot patterns</figcaption></figure>
@@ -44,7 +49,7 @@ ol li{margin:6px 0}.muted{color:#6b756b;font-size:14px}code{background:#eef1ed;p
 <div class="phones" style="margin-top:14px">
 <figure class="shots" style="display:block"><img src="img/11-phone-now.png" alt="Phone overview" style="width:100%"></figure>
 <figure class="shots" style="display:block"><img src="img/13-phone-map.png" alt="Phone map" style="width:100%"></figure>
-<figure class="shots" style="display:block"><img src="img/14-phone-orders.png" alt="Phone orders" style="width:100%"></figure>
+<figure class="shots" style="display:block"><img src="img/14a-phone-scheduler-listening.png" alt="Phone scheduler listening" style="width:100%"></figure>
 </div>
 
 <h2 id="install">Install</h2>

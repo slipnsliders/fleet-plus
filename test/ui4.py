@@ -70,7 +70,7 @@ async def main():
       for v in ['map','issues','schedule','care']: await nav(v,v)
       # recurring order through confirm
       await nav('orders','orders')
-      await pg.evaluate(f"()=>{{const r={R};r.querySelector('#cmd').value='Park the Target Greens every Tuesday 5-7am for hand watering';r.querySelector('#parse').click();}}"); await pg.wait_for_timeout(300)
+      await pg.evaluate(f"()=>{{const r={R};r.querySelector('#cmd').value='Park the Target Greens every Tuesday 5-7am for hand watering';r.querySelector('#cmd').dispatchEvent(new KeyboardEvent('keydown',{{key:'Enter'}}));}}"); await pg.wait_for_timeout(300)
       await pg.screenshot(path=f'test/v4-{label}-recurring.png')
       await pg.evaluate(f"()=>{R}.querySelector('#savetpl').click()"); await pg.wait_for_timeout(200)
       await pg.evaluate(f"()=>{R}.querySelector('#save').click()"); await pg.wait_for_timeout(600)

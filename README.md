@@ -1,6 +1,6 @@
 # Fleet+ for Kress Fleet · beta
 
-**One screen for your whole robotic mower fleet on [Kress Fleet](https://fleet.kress.com).** Every map at once, park orders in plain English (*“park all mowers 3-6am tonight for irrigation”*), stuck-spot patterns, weather and maintenance. Free, runs in your browser with your own Kress login, updates itself.
+**One screen for your whole robotic mower fleet on [Kress Fleet](https://fleet.kress.com).** Every map at once, a plain-English scheduler you can type or **speak to** (*“go mow #5 rough”*, *“keep mowers off the front nine every night 10pm-5am for irrigation”*), stuck-spot patterns, weather and maintenance. Free, runs in your browser with your own Kress login, updates itself.
 
 > **Beta testers:** thank you! Install below, then follow the [tester guide](BETA.md) (about 15 minutes). Report anything odd from ⚙ Settings → 🐞 Report a problem.
 
@@ -10,7 +10,9 @@
 | | |
 |---|---|
 | 🗺 **Every map at once** | Overview and maps for all your locations: mowers, base stations, no-go areas. |
-| ✎ **Plain-English orders** | Park for irrigation, aerification, events, frost. One-off or repeating (*“every Tuesday 5-7am for hand watering”*). Shows exactly what it blocks, sends only after you confirm, puts the schedule back after. |
+| 🎤 **Plain-English scheduler** | Type or say it: *“go mow #5 rough”*, *“park all mowers 3-6am tonight for irrigation”*, *“skip mowing tomorrow for aerification”*. Mow, park or keep off zones, one-off or repeating. Shows exactly what changes, sends only after you confirm, puts the schedule back after. |
+| 💧 **Irrigation lockout** | Pick the hours, the nights and the holes; mowers stay off while the water runs. |
+| 🏷 **Zone names** | Name zones like `05 Rough` and say any hole and area. [Naming guide](ZONES.md). |
 | 📍 **Stuck-spot finder** | *“Hole 7: 7× stuck at the greenside bunker, mostly early morning.”* Export to Google Earth. |
 | ▦ **Week schedule** | Every mower on every map, with park orders on top. |
 | 🌤 **Weather** | Frost and heavy-rain warnings with one-tap park suggestions. |
@@ -18,6 +20,8 @@
 | ☷ **Dealers** | A Customers page with every customer fleet, worst first. |
 
 <p>
+<img src="docs/img/06-desktop-scheduler-mow.png" width="49%" alt="Scheduler: go mow #5 rough">
+<img src="docs/img/06d-desktop-irrigation-lockout.png" width="49%" alt="Irrigation lockout">
 <img src="docs/img/04-desktop-issues-stuck-spots.png" width="49%" alt="Stuck spots">
 <img src="docs/img/05-desktop-schedule.png" width="49%" alt="Schedule">
 <img src="docs/img/02-desktop-all-maps.png" width="49%" alt="All maps">
@@ -26,7 +30,7 @@
 <p>
 <img src="docs/img/11-phone-now.png" width="30%" alt="Phone overview">
 <img src="docs/img/13-phone-map.png" width="30%" alt="Phone map">
-<img src="docs/img/14-phone-orders.png" width="30%" alt="Phone orders">
+<img src="docs/img/14a-phone-scheduler-listening.png" width="30%" alt="Phone scheduler listening">
 </p>
 <sub>Screenshots use a made-up sample course.</sub>
 

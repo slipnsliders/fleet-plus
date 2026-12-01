@@ -1,5 +1,14 @@
 # Fleet+ release notes
 
+## 0.7.0 — 2026-11-30 (beta): the plain-English scheduler
+- **🎤 Speak it.** Tap the mic in the Scheduler (or next to the command bar) and say “go mow number five rough”. The plan fills in as you talk. Nothing is sent until you confirm. Falls back to keyboard dictation where the browser has no speech support.
+- **🚜 Mow orders.** “go mow #5 rough”, “mow 12 fairway tonight 8-11pm”, “mow the back nine roughs weekdays 6-9am”. Fleet+ adds a one-off run on those zones, pauses that mower’s other runs then, and puts everything back after. With no time given, it runs now for 2 hours. Parks always win over mows.
+- **💧 Irrigation lockout.** A panel in the Scheduler: off-from and back-on times; tonight, every night, Sun–Thu nights or picked nights; whole course, front nine, back nine or certain holes; irrigation, syringing, hand watering or wetting agent; an optional end date. It writes the order in plain English, you preview it, then send. For a hole lockout, mowers keep running elsewhere and only those zones come out of their runs.
+- **🏷 Zone naming convention** (`05 Rough`, `05 Rough L`, `07 Approach`): say holes, ranges (“holes 1-3”), lists (“5 and 6 rough”), “front nine roughs”, “hole 12”. A new **Zone names** page checks every zone, suggests names, takes spoken nicknames for non-hole zones, and has a phrase tester. See [ZONES.md](ZONES.md).
+- Zone parks read **KEEP OFF Front nine** instead of “PARK all mowers”. Overnight repeats read “every night” or “Sun–Thu nights”. The confirm screen and the blocked-runs list show zone names, not numbers.
+- **Fixes:** “holes 1-9 tonight 11pm-3am” no longer reads 1-9 as a time; “back nine roughs” no longer includes hole 9; a mower named “Hole 5” doesn’t steal “mow hole 5 rough”.
+- The Schedule page is now **Week** (mow orders in blue).
+
 ## 0.6.0 — 2026-11-30 (beta)
 - **Kress's own wording** for every error (150+) and status (50+), taken from Kress Fleet, so Fleet+ and Kress always agree.
 - **Time-zone guard:** mowers on a different time zone than this computer are still shown and planned, but orders are never sent to them from here.
