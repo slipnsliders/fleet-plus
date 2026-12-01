@@ -1,0 +1,54 @@
+{
+  "at": "2026-12-01T11:56:26.903Z",
+  "out": [
+    {
+      "name": "GET id.kress.com /",
+      "status": 403,
+      "type": "text/html; charset=UTF-8",
+      "server": "cloudflare",
+      "cfMitigated": "challenge",
+      "location": "",
+      "challenge": true,
+      "jsonKeys": null,
+      "snippet": "<!DOCTYPE html><html lang=\"en-US\"><head><title>Just a moment...</title><meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\"><meta http-equiv=\"X-UA"
+    },
+    {
+      "name": "POST id.kress.com /oauth/token (fake user)",
+      "status": 400,
+      "type": "application/json",
+      "server": "cloudflare",
+      "cfMitigated": null,
+      "location": "",
+      "challenge": false,
+      "jsonKeys": [
+        "error",
+        "error_description"
+      ],
+      "snippet": "{\"error\":\"invalid_grant\",\"error_description\":\"The user credentials were incorrect.\"}"
+    },
+    {
+      "name": "GET fleet.kress.com /api/actor (no auth)",
+      "status": 401,
+      "type": "application/json",
+      "server": "cloudflare",
+      "cfMitigated": null,
+      "location": "",
+      "challenge": false,
+      "jsonKeys": [
+        "message"
+      ],
+      "snippet": "{\"message\":\"Unauthenticated.\"}"
+    },
+    {
+      "name": "GET fleet.kress.com /login",
+      "status": 302,
+      "type": "text/html; charset=utf-8",
+      "server": "cloudflare",
+      "cfMitigated": null,
+      "location": "https://id.kress.com/oauth/authorize",
+      "challenge": false,
+      "jsonKeys": null,
+      "snippet": "<!DOCTYPE html> <html> <head> <meta charset=\"UTF-8\" /> <meta http-equiv=\"refresh\" content=\"0;url='https://id.kress.com/oauth/authorize?respo"
+    }
+  ]
+}
