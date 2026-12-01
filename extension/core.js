@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.12.0';
+  const VERSION = '0.12.1';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -510,6 +510,7 @@
       slotSource: 'device',
       zones: ((cfg.rtk && cfg.rtk.zs) || []).map((z) => ({ id: z.id, name: null, heightMm: z.cfg && z.cfg.modules && z.cfg.modules.EA && z.cfg.modules.EA.h })),
       caps: Array.isArray(p.capabilities) ? p.capabilities.slice() : [],
+      capsAvail: Array.isArray(p.capabilities_available) ? p.capabilities_available.slice() : [], // unlocked by a firmware update
       map: null,
     }, extra);
   }
@@ -814,6 +815,8 @@
   const CMD = { home: 3, goTo: 119, goToMarker: 122 };
   const MARKER_TYPE = { base_station: 1, recovery_point: 2, magnetic_strip: 3, ball_drop_point: 4, maintenance_point: 5 };
   const canGoTo = (m) => !!(m && Array.isArray(m.caps) && m.caps.includes('goto'));
+  /** Kress lists Go-To as coming with a firmware update for this mower. */
+  const goToAfterUpdate = (m) => !!(m && !canGoTo(m) && Array.isArray(m.capsAvail) && m.capsAvail.includes('goto'));
   async function mowerLink(api, mower) {
     const cfgs = await api.post(`/users/${mower.owner}/locations/${mower.location}/mqtt`);
     const list = Array.isArray(cfgs) ? cfgs : (cfgs && cfgs.data) || [];
@@ -1222,6 +1225,7 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.12.1': ['⬆ Mowers whose next Kress firmware brings Go-To now say so (“Go-To comes with a firmware update”), so you know to update them before using maintenance points and send-to-me.'],
     '0.12.0': [
       '🔧 <b>Maintenance points.</b> On the Map, open a map and tap <b>+ Add a point</b>, then tap where mowers should go for a blade change or a wash (shop apron, wash pad, hose bib). Fleet+ checks a mower can actually reach it and moves it to the nearest mowable spot if not. Points you mapped in the Kress app show too.',
       '📍 <b>Send a mower to me.</b> Uses your phone’s location: Fleet+ picks the closest mower on that map and sends it to where you’re standing (or the nearest spot it can reach). On Kress pages it’s in the phone pill’s shortcuts.',
@@ -1293,7 +1297,7 @@
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
     makeApi, pauseMower, pausePlan, mqttCommand, mqttUsername, MAX_PAUSE_MIN, loadFleet, zoneIdsFor, mowersForMow, parseZoneName, conventionName, normalizeSpoken, resolveZones, describeZone, AREA_WORDS, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
     recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,
-    CMD, MARKER_TYPE, canGoTo, sendMowerCommand, goToMower, goToMarker, reachablePoint, mapForPoint, rankMowersFor, maintenanceDue,
+    CMD, MARKER_TYPE, canGoTo, goToAfterUpdate, sendMowerCommand, goToMower, goToMarker, reachablePoint, mapForPoint, rankMowersFor, maintenanceDue,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   else G.FleetPlusCore = core;

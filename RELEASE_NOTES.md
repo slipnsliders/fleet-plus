@@ -1,5 +1,8 @@
 # Fleet+ release notes
 
+## 0.12.1 — 2026-12-01 (beta)
+- Reads Kress's `capabilities_available` (features a firmware update would unlock). Mowers with `goto` there show **“⬆ Go-To comes with a firmware update”** on the map, in the send dialog and in the mower panel. Found on a KR238 at firmware 5.17.0+5 (also lists `maps_marker_maintenance`, `maps_marker_ball_drop`).
+
 ## 0.12.0 — 2026-12-01 (beta): maintenance points + send to me
 - **🔧 Maintenance points** per map. Map → open a map → **+ Add a point** → tap the spot → name it (Shop, Wash pad, #5 tee hose bib). Fleet+ checks the spot is reachable: mowers only drive inside mapped zones and never into no-go areas, so a spot on a cart path or in a no-go moves to the nearest mowable spot (shown in metres). Rename / delete; included in backups. Maintenance points mapped in the Kress app (marker type 5) show alongside, read-only.
 - **Send a mower** to a point: pick the mower (best first: online, Go-To on, closest), see the spot on a small map, send. Mower drawer has **🔧 Send it somewhere** buttons; Overview shows **🔧 Due for maintenance** (blade life ≤10 h) with one-tap Send.

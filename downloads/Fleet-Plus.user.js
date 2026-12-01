@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fleet+ for Kress Fleet
 // @namespace    slipnsliders.fleetplus
-// @version      0.12.0
+// @version      0.12.1
 // @description  Plain-English mowing orders for Kress Fleet: park mowers for irrigation, events, aerification; edits the map schedule and puts it back when the window ends. Updates itself.
 // @match        https://fleet.kress.com/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
 // ==/UserScript==
 (function (G) {
   'use strict';
-  const VERSION = '0.12.0';
+  const VERSION = '0.12.1';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -508,6 +508,7 @@
       slotSource: 'device',
       zones: ((cfg.rtk && cfg.rtk.zs) || []).map((z) => ({ id: z.id, name: null, heightMm: z.cfg && z.cfg.modules && z.cfg.modules.EA && z.cfg.modules.EA.h })),
       caps: Array.isArray(p.capabilities) ? p.capabilities.slice() : [],
+      capsAvail: Array.isArray(p.capabilities_available) ? p.capabilities_available.slice() : [], // unlocked by a firmware update
       map: null,
     }, extra);
   }
@@ -812,6 +813,8 @@
   const CMD = { home: 3, goTo: 119, goToMarker: 122 };
   const MARKER_TYPE = { base_station: 1, recovery_point: 2, magnetic_strip: 3, ball_drop_point: 4, maintenance_point: 5 };
   const canGoTo = (m) => !!(m && Array.isArray(m.caps) && m.caps.includes('goto'));
+  /** Kress lists Go-To as coming with a firmware update for this mower. */
+  const goToAfterUpdate = (m) => !!(m && !canGoTo(m) && Array.isArray(m.capsAvail) && m.capsAvail.includes('goto'));
   async function mowerLink(api, mower) {
     const cfgs = await api.post(`/users/${mower.owner}/locations/${mower.location}/mqtt`);
     const list = Array.isArray(cfgs) ? cfgs : (cfgs && cfgs.data) || [];
@@ -1220,6 +1223,7 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.12.1': ['⬆ Mowers whose next Kress firmware brings Go-To now say so (“Go-To comes with a firmware update”), so you know to update them before using maintenance points and send-to-me.'],
     '0.12.0': [
       '🔧 <b>Maintenance points.</b> On the Map, open a map and tap <b>+ Add a point</b>, then tap where mowers should go for a blade change or a wash (shop apron, wash pad, hose bib). Fleet+ checks a mower can actually reach it and moves it to the nearest mowable spot if not. Points you mapped in the Kress app show too.',
       '📍 <b>Send a mower to me.</b> Uses your phone’s location: Fleet+ picks the closest mower on that map and sends it to where you’re standing (or the nearest spot it can reach). On Kress pages it’s in the phone pill’s shortcuts.',
@@ -1291,7 +1295,7 @@
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
     makeApi, pauseMower, pausePlan, mqttCommand, mqttUsername, MAX_PAUSE_MIN, loadFleet, zoneIdsFor, mowersForMow, parseZoneName, conventionName, normalizeSpoken, resolveZones, describeZone, AREA_WORDS, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
     recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,
-    CMD, MARKER_TYPE, canGoTo, sendMowerCommand, goToMower, goToMarker, reachablePoint, mapForPoint, rankMowersFor, maintenanceDue,
+    CMD, MARKER_TYPE, canGoTo, goToAfterUpdate, sendMowerCommand, goToMower, goToMarker, reachablePoint, mapForPoint, rankMowersFor, maintenanceDue,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   else G.FleetPlusCore = core;
@@ -1837,7 +1841,7 @@
         <div>Work hours<b>${m.workHrs != null ? m.workHrs.toLocaleString() : '—'}</b></div><div>Charge cycles<b>${m.cycles != null ? m.cycles : '—'}</b></div>
         <div>Distance<b>${m.distanceKm != null ? m.distanceKm.toLocaleString() + ' km' : '—'}</b></div><div>Firmware<b style="font-size:12px">${esc(m.fw || '—')}</b></div></div>
       ${map ? `<div style="margin:6px 0">${svgMap(map, { width: 420, labels: false, clusters: C.clusterStuck((S.history || []).filter((e) => e.u === m.uuid), fleet), only: m.uuid })}</div>` : ''}
-      ${map ? `<h2>🔧 Send it somewhere</h2>${(() => { const d = C.maintenanceDue(m); return d ? `<div style="margin-bottom:6px"><span class="pill ${d.level === 'due' ? 'bad' : 'warn'}">${esc(d.text)}</span></div>` : ''; })()}<div class="row" style="flex-wrap:wrap;gap:6px">${sendButtons(m)}<button class="btn ghost sm" data-sendme="${esc(map.key)}~${esc(m.uuid)}">📍 To me</button><button class="btn ghost sm" data-showmap="${esc(map.key)}">+ Maintenance point</button></div>${C.canGoTo(m) ? '' : `<div class="muted" style="margin-top:4px">Kress hasn’t switched on Go-To for this mower yet; Send lights up when it does.</div>`}` : ''}
+      ${map ? `<h2>🔧 Send it somewhere</h2>${(() => { const d = C.maintenanceDue(m); return d ? `<div style="margin-bottom:6px"><span class="pill ${d.level === 'due' ? 'bad' : 'warn'}">${esc(d.text)}</span></div>` : ''; })()}<div class="row" style="flex-wrap:wrap;gap:6px">${sendButtons(m)}<button class="btn ghost sm" data-sendme="${esc(map.key)}~${esc(m.uuid)}">📍 To me</button><button class="btn ghost sm" data-showmap="${esc(map.key)}">+ Maintenance point</button></div>${C.canGoTo(m) ? '' : C.goToAfterUpdate(m) ? `<div class="muted" style="margin-top:4px">⬆ Go-To comes with a firmware update for this mower. Update it in Kress, then refresh.</div>` : `<div class="muted" style="margin-top:4px">Kress hasn’t switched on Go-To for this mower yet; Send lights up when it does.</div>`}` : ''}
       <h2>Schedule</h2>${slots.length ? `<ul>${slots.map((s) => `<li>${C.DAYNAMES[s.day]} ${C.minToClock(s.startMin)}–${C.minToClock(s.startMin + s.durMin)}${s.zones.length ? ' · ' + esc(s.zones.map((z) => zname(m, z)).join(', ')) : ''}</li>`).join('')}</ul>` : '<div class="muted">No schedule.</div>'}
       <h2>📝 Notes</h2>${((S.notes || {})[m.uuid] || []).slice().sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || new Date(b.at) - new Date(a.at)).map((n) => `<div class="note"><span>${n.pin ? '📌 ' : ''}${esc(n.text)}<br><small class="muted">${esc(new Date(n.at).toLocaleDateString())}${n.by ? ' · ' + esc(n.by) : ''}</small></span><button data-pinnote="${esc(n.id)}" title="Pin to top">📌</button><button data-delnote="${esc(n.id)}" title="Delete">✕</button></div>`).join('') || '<div class="muted">No notes. Blade guard, wheel wear, where it likes to get stuck…</div>'}
       <div class="row" style="margin-top:6px"><input id="noteText" placeholder="Add a note" style="flex:1"><button class="btn ghost sm" data-addnote="${esc(m.uuid)}">Add</button></div>
@@ -1948,6 +1952,8 @@
     const ok = mowers.filter((m) => C.canGoTo(m));
     if (!mowers.length) return '<div class="muted">No mowers on this map.</div>';
     if (ok.length === mowers.length) return '';
+    const upd = mowers.filter((m) => C.goToAfterUpdate(m));
+    if (upd.length) return `<div class="infobox">⬆ <b>Go-To comes with a firmware update</b> for ${esc(upd.map((m) => m.name).join(', '))}: Kress lists it as available. Update ${upd.length > 1 ? 'them' : 'it'} in Kress (Devices &amp; firmware) and Send lights up.${ok.length ? ` Already on for ${esc(ok.map((m) => m.name).join(', '))}.` : ''}</div>`;
     if (!ok.length) return `<div class="infobox">ℹ Kress hasn’t switched on <b>Go-To</b> for ${mowers.length > 1 ? 'the mowers on this map' : esc(mowers[0].name)} yet (it isn’t in ${mowers.length > 1 ? 'their' : 'its'} Kress features list). Points are saved now, and <b>Send</b> lights up by itself when Kress adds it in a firmware update.</div>`;
     return `<div class="muted">Go-To is on for ${esc(ok.map((m) => m.name).join(', '))}; not yet for ${esc(mowers.filter((m) => !C.canGoTo(m)).map((m) => m.name).join(', '))}.</div>`;
   }
@@ -2001,8 +2007,9 @@
       h += `<p style="margin:0 0 6px">${o.r && !o.r.inside ? `You’re outside the mowing area (cart path, rough edge or a no-go), so it stops at the nearest mowable spot: <b>${Math.round(o.r.movedM)} m from you</b> in <b>${esc(o.r.zone.name)}</b>.` : `You’re in <b>${esc(where || o.map.name)}</b>. It drives to where you’re standing.`}</p>`;
       if (o.me.acc > 15) h += `<p class="muted" style="margin:0 0 6px">Your phone’s location is only good to about ${Math.round(o.me.acc)} m right now. Step into the open and tap <a href="#" id="sendRelocate">find me again</a>.</p>`;
     }
-    h += `<label class="muted">Mower</label><select id="sendMower" style="width:100%;margin:4px 0 8px">${ranked.map((x) => `<option value="${esc(x.m.uuid)}" ${x.m.uuid === o.mower ? 'selected' : ''}>${esc(x.m.name)} · ${esc(C.statusText(x.m))}${x.m.battery != null ? ' ' + x.m.battery + '%' : ''}${dist(x.distM)}${x.m.online ? '' : ' (offline)'}${C.canGoTo(x.m) ? '' : ' (no Go-To yet)'}</option>`).join('')}</select>`;
+    h += `<label class="muted">Mower</label><select id="sendMower" style="width:100%;margin:4px 0 8px">${ranked.map((x) => `<option value="${esc(x.m.uuid)}" ${x.m.uuid === o.mower ? 'selected' : ''}>${esc(x.m.name)} · ${esc(C.statusText(x.m))}${x.m.battery != null ? ' ' + x.m.battery + '%' : ''}${dist(x.distM)}${x.m.online ? '' : ' (offline)'}${C.canGoTo(x.m) ? '' : C.goToAfterUpdate(x.m) ? ' (Go-To after firmware update)' : ' (no Go-To yet)'}</option>`).join('')}</select>`;
     if (m && !m.online) h += `<div class="infobox">${esc(m.name)} is offline, so it can’t get the command.</div>`;
+    else if (!can && C.goToAfterUpdate(m)) h += `<div class="infobox">⬆ Go-To comes with a firmware update for ${esc(m.name)} (Kress lists it as available on firmware ${esc(m.fw || '?')}). Update it in Kress → Devices &amp; firmware, then refresh Fleet+.</div>`;
     else if (!can) h += `<div class="infobox">ℹ Kress hasn’t switched on Go-To for ${esc(m.name)} yet (it isn’t in its Kress features list, firmware ${esc(m.fw || '?')}). The Kress portal hides its own Go-To button for it too. You can <a href="#" id="sendTry">try it anyway</a> while you’re watching the mower; it will most likely ignore it.</div>`;
     h += `<p style="margin:8px 0">${esc(m ? m.name : 'The mower')} stops what it’s doing and drives itself to <b>${esc(o.me ? 'you' : o.label)}</b>${where && !o.me ? ` (${esc(where)})` : ''}, finding its own way on ${esc(o.map.name)}. When you’re done with it, press <b>Home</b> or <b>Start</b> in Kress.</p>`;
     h += `<div class="row"><button class="btn" id="sendGo" ${m && m.online && can ? '' : 'disabled'}>${o.me ? '📍 Send it to me' : '🔧 Send it'}</button>${o.me ? '<button class="btn ghost" id="sendRelocate2">Find me again</button>' : ''}</div>`;

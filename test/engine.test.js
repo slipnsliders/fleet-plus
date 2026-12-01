@@ -460,6 +460,7 @@ console.log('midnight ok');
   assert.equal(C.mapForPoint(fl, [43.79995, -111.2995]).map.key, 'A');
   assert.equal(C.mapForPoint(fl, [44.5, -111]), null);
   assert.deepEqual(C.rankMowersFor(fl, 'A', [43.8001, -111.2999]).map((x) => x.m.name), ['Near', 'Far', 'Old fw', 'Off']);
+  assert.equal(C.goToAfterUpdate({ caps: [], capsAvail: ['goto', 'maps_marker_maintenance'] }), true); assert.equal(C.goToAfterUpdate({ caps: ['goto'], capsAvail: ['goto'] }), false);
   assert.equal(C.canGoTo(fl.mowers[3]), false); assert.equal(C.canGoTo(fl.mowers[0]), true);
   assert.equal(C.maintenanceDue({ bladeLeftHrs: 0 }).level, 'due'); assert.equal(C.maintenanceDue({ bladeLeftHrs: 6 }).level, 'soon'); assert.equal(C.maintenanceDue({ bladeLeftHrs: 60 }), null);
   console.log('maintenance points ok');
