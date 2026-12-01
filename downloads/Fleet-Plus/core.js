@@ -148,9 +148,10 @@
     if (!m) return null;
     const r = m[1]
       .replace(/\b(tonight|tomorrow|today|this morning|all day|for (a|one|\d+) days?)\b/gi, '')
+      .replace(/^(an?|one|half an?|\d+(\.\d+)?)\s+(hours?|hrs?|h|minutes?|mins?)\b/i, '')
       .replace(/\b(from|between)?\s*\d{1,2}(:\d{2})?\s*(am|pm)?\s*(-|–|to|and)\s*\d{1,2}(:\d{2})?\s*(am|pm)?/gi, '')
-      .replace(/\s{2,}/g, ' ').replace(/^[\s,.-]+|[\s,.-]+$/g, '');
-    if (!r || /^(a|one|\d+)\s+(day|days|hours?|hrs?)$/i.test(r)) return null;
+      .replace(/\s{2,}/g, ' ').replace(/^[\s,.-]+|[\s,.-]+$/g, '').replace(/^(for|because(?: of)?|due to)\s+/i, '');
+    if (!r || /^(an?|one|\d+)\s+(day|days|hours?|hrs?|minutes?|mins?)$/i.test(r)) return null;
     return r;
   }
   const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

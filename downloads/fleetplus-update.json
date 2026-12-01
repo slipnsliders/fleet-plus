@@ -8,8 +8,8 @@
 },
 {
 "p": "core.js",
-"h": "0c8ef9e871ac0bd292c39070b68d002db216b2cc3a67dbffab2376fec1c2f961",
-"s": 69291
+"h": "e9993cd556dec6ef7048216b5df37ac4ba5d15c60cc49177bc92d4bf0582d343",
+"s": 69447
 },
 {
 "p": "icon128.png",
@@ -38,8 +38,8 @@
 },
 {
 "p": "ui.js",
-"h": "9231f2f6609abe278832d5b835b09e2bd80521d7c106e72e96679fb127db47ab",
-"s": 110069
+"h": "e0ecf04a9b8530beafea0d3106ada34f37f2a6d8bc7386a853f2c897d9c900f8",
+"s": 110771
 },
 {
 "p": "updater.js",

@@ -321,3 +321,14 @@ console.log('midnight ok');
   assert.ok(C.orderSummary(o).includes('Sun–Thu nights'));
   console.log('irrigation lockout ok');
 })();
+
+// ---- durations aren't reasons; bare-number zone names never match times
+(() => {
+  const now = new Date(2026, 10, 30, 21, 0);
+  assert.equal(C.parseOrder('mow the tub for an hour', now, { names: [] }).reason, null);
+  assert.equal(C.parseOrder('go mow #5 rough for 3 hours for the photo shoot', now, { names: [] }).reason, 'the photo shoot');
+  const zl = ['1', '2', '3', '4', '5', '6'].map((n, i) => ({ map: 'F', id: i, name: n, conv: C.parseZoneName(n), aliases: [] }));
+  const o = C.parseOrder('park all mowers 3-6am tonight for irrigation', now, { names: [], zoneList: zl });
+  assert.ok(!o.targets.zoneRefs); assert.ok(o.targets.all);
+  console.log('reasons + numeric zones ok');
+})();

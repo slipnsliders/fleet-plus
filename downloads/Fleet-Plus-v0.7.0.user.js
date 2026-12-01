@@ -146,9 +146,10 @@
     if (!m) return null;
     const r = m[1]
       .replace(/\b(tonight|tomorrow|today|this morning|all day|for (a|one|\d+) days?)\b/gi, '')
+      .replace(/^(an?|one|half an?|\d+(\.\d+)?)\s+(hours?|hrs?|h|minutes?|mins?)\b/i, '')
       .replace(/\b(from|between)?\s*\d{1,2}(:\d{2})?\s*(am|pm)?\s*(-|–|to|and)\s*\d{1,2}(:\d{2})?\s*(am|pm)?/gi, '')
-      .replace(/\s{2,}/g, ' ').replace(/^[\s,.-]+|[\s,.-]+$/g, '');
-    if (!r || /^(a|one|\d+)\s+(day|days|hours?|hrs?)$/i.test(r)) return null;
+      .replace(/\s{2,}/g, ' ').replace(/^[\s,.-]+|[\s,.-]+$/g, '').replace(/^(for|because(?: of)?|due to)\s+/i, '');
+    if (!r || /^(an?|one|\d+)\s+(day|days|hours?|hrs?|minutes?|mins?)$/i.test(r)) return null;
     return r;
   }
   const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1725,13 +1726,15 @@
     let h = `<div class="card"><b style="font-size:15px">🏷 Name zones so you can say them</b>
       <p style="margin:8px 0">In Kress (Maps → your map → Detailed Settings → Areas), name each hole zone <b>two-digit hole + area</b>, with an optional side: <code>05 Rough</code> · <code>05 Rough L</code> · <code>07 Approach</code> · <code>12 Tee</code>. Two digits keep Kress’s list in hole order.</p>
       <p class="muted" style="margin:6px 0">Then say or type: “go mow #5 rough” · “mow 5 and 6 rough” · “park the back nine roughs” · “mow 5 rough left” · “park hole 12 Saturday”. Area words: Tee · Fairway · Rough · Approach · Collar · Surround · Bank · Native · Green (“fringe” = Collar, “fescue” = Native). Keep landmark names like Range Landing or Event Lawn and say them by name, or give any zone a nickname below.</p>
-      <div class="row" style="margin-top:8px"><input id="zoneTest" placeholder="Try a phrase: #5 rough, front nine roughs, big lawn" style="flex:1;min-width:220px"></div><div id="zoneTestOut" class="muted" style="margin-top:6px">${nConv}/${zl.length} zones follow the convention.</div></div>`;
+      <div class="row" style="margin-top:8px"><input id="zoneTest" placeholder="Try a phrase: #5 rough, front nine roughs, big lawn" style="flex:1;min-width:220px"></div><div id="zoneTestOut" class="muted" style="margin-top:6px">${nConv}/${zl.length} zones follow the convention.${(() => { const n = zl.filter((z) => !z.conv && (/^\d+$/.test(z.name.trim()) || z.name.trim().length < 3) && !z.aliases.length).length; return n ? ` ${n} have only a number for a name, so they can’t be said yet.` : ''; })()}</div></div>`;
     for (const mp of maps) {
       h += `<div class="card" style="padding:8px 14px"><div class="row" style="margin:4px 0 6px"><b>${esc(mp.name)}</b><span class="muted">${esc(mp.locationName || '')} · ${mp.zones.length} zones</span></div>
         <table class="resp"><thead><tr><th>Zone in Kress</th><th>Fleet+ reads it as</th><th>Say</th><th>Nicknames (comma-separated)</th></tr></thead><tbody>
         ${mp.zones.map((z) => { const c = C.parseZoneName(z.name); const sug = c ? null : suggestName(z.name); const key = mp.key + '|' + z.id; return `<tr><td data-l="Zone"><b>${esc(z.name)}</b></td>
-          <td data-l="Reads as">${c ? `<span class="pill ok">Hole ${c.hole} · ${c.area}${c.part ? ' · ' + c.part : ''}</span>` : `<span class="pill">Landmark</span>${sug ? ` <span class="muted">rename to <code>${esc(sug)}</code>?</span>` : ''}`}</td>
-          <td data-l="Say" class="muted">“${esc(c ? sayZone(c) : z.name.toLowerCase())}”</td>
+          ${(() => { const bare = !c && (/^\d+$/.test(z.name.trim()) || z.name.trim().length < 3); const al = (S.zoneAliases || {})[key] || [];
+            const reads = c ? `<span class="pill ok">Hole ${c.hole} · ${c.area}${c.part ? ' · ' + c.part : ''}</span>` : bare ? `<span class="pill warn">Can’t be said</span> <span class="muted">a bare number reads as a time or hole. Rename it (e.g. <code>11 Native</code>) or add a nickname.</span>` : `<span class="pill">Landmark</span>${sug ? ` <span class="muted">rename to <code>${esc(sug)}</code>?</span>` : ''}`;
+            const say = c ? '“' + sayZone(c) + '”' : bare ? (al.length ? '“' + al[0] + '”' : '—') : '“' + z.name.toLowerCase() + '”';
+            return `<td data-l="Reads as">${reads}</td><td data-l="Say" class="muted">${esc(say)}</td>`; })()}
           <td data-l="Nicknames"><input data-alias="${esc(key)}" value="${esc(((S.zoneAliases || {})[key] || []).join(', '))}" placeholder="e.g. big lawn" style="width:100%"></td></tr>`; }).join('')}</tbody></table></div>`;
     }
     if (!maps.length) h += '<div class="muted">No active maps.</div>';
