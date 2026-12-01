@@ -66,7 +66,10 @@ async def main():
   async with async_playwright() as p:
     b=await p.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox'])
     vp={'width':1440,'height':900}
-    pg,errs=await boot(b,vp,storage={'history':hist,'autoOpen':True})
+    pg0,_=await boot(b,vp,storage={'history':hist,'autoOpen':True})
+    assert await js(pg0,"return !!R.querySelector('.tcard')"), 'first run opens the tour'
+    await pg0.close()
+    pg,errs=await boot(b,vp,storage={'history':hist,'autoOpen':True,'tourDone':True})
     await pg.screenshot(path='test/v5-whatsnew.png')
     print('whatsnew modal:', await js(pg,"return !!R.querySelector('.modal')"))
     await js(pg,"R.querySelector('#closeModal').click()"); await pg.wait_for_timeout(200)

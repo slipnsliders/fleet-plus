@@ -1,78 +1,147 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Fleet+ beta: start here</title>
-<meta name="description" content="Fleet+ beta tester guide: install in 2 minutes, try it in 15, and send quick feedback.">
+<meta name="description" content="Fleet+ beta tester guide: see the tour, install on your phone or computer, name your zones, and send quick feedback.">
 <style>
-body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;color:#1b1f1b;background:#f3f5f2;line-height:1.55}
-.wrap{max-width:820px;margin:0 auto;padding:20px}
-header{background:#173d22;color:#fff}header .wrap{padding:30px 20px 26px}
-h1{margin:0 0 6px;font-size:30px}h1 small{font-size:13px;background:#2f6b3e;border-radius:999px;padding:3px 10px;margin-left:8px;vertical-align:middle}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;color:#1b1f1b;background:#f3f5f2;line-height:1.55;-webkit-text-size-adjust:100%}
+.wrap{max-width:820px;margin:0 auto;padding:16px}
+header{background:#173d22;color:#fff}header .wrap{padding:26px 16px 22px}
+h1{margin:0 0 6px;font-size:28px}h1 small{font-size:13px;background:#2f6b3e;border-radius:999px;padding:3px 10px;margin-left:8px;vertical-align:middle}
 .lead{font-size:17px;opacity:.92;margin:0}
-h2{color:#1f4d2b;margin:34px 0 8px;font-size:22px}h2 .n{display:inline-block;width:30px;height:30px;border-radius:50%;background:#1f4d2b;color:#fff;text-align:center;line-height:30px;font-size:16px;margin-right:8px}
-.card{background:#fff;border:1px solid #e1e5df;border-radius:12px;padding:16px 18px;margin:12px 0}
-.warn{background:#fff7e6;border-color:#f0d9a8}.ok{background:#eef7ef;border-color:#cfe5d3}
+h2{color:#1f4d2b;margin:30px 0 8px;font-size:21px}h2 .n{display:inline-block;width:30px;height:30px;border-radius:50%;background:#1f4d2b;color:#fff;text-align:center;line-height:30px;font-size:16px;margin-right:8px}
+h3{margin:18px 0 6px;font-size:17px}
+.card{background:#fff;border:1px solid #e1e5df;border-radius:12px;padding:14px 16px;margin:12px 0}
+.warn{background:#fff7e6;border-color:#f0d9a8}.ok{background:#eef7ef;border-color:#cfe5d3}.tip{background:#eef4fb;border-color:#cddcee}
 a{color:#1f6b3a}a.btn,button.btn{display:inline-block;background:#1f4d2b;color:#fff;text-decoration:none;padding:10px 16px;border-radius:22px;font-weight:700;border:0;font-size:15px;cursor:pointer;margin:4px 6px 4px 0}
 a.btn.ghost,button.btn.ghost{background:#fff;color:#1f4d2b;border:1px solid #1f4d2b}
-ol li,ul li{margin:6px 0}.muted{color:#6b756b;font-size:14px}code{background:#eef1ed;padding:1px 5px;border-radius:4px;font-size:14px}
+ol{padding-left:22px}ol li,ul li{margin:8px 0}.muted{color:#6b756b;font-size:14px}code{background:#eef1ed;padding:1px 5px;border-radius:4px;font-size:14px;word-break:break-all}
+kbd{border:1px solid #cfd6cc;border-bottom-width:2px;border-radius:5px;padding:0 5px;font-family:inherit;font-size:14px;background:#fff;white-space:nowrap}
+.seg{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}.seg button{border:1px solid #1f4d2b;background:#fff;color:#1f4d2b;border-radius:20px;padding:8px 14px;font-weight:700;font-size:15px;cursor:pointer}.seg button.on{background:#1f4d2b;color:#fff}
+.pane{display:none}.pane.on{display:block}
+/* tour */
+.tour{background:#fff;border:1px solid #e1e5df;border-radius:12px;padding:10px;margin:10px 0}
+.tour .frame{position:relative;background:#dfe5dd;border-radius:8px;overflow:hidden;display:flex;justify-content:center;touch-action:pan-y}
+.tour img{display:block;max-width:100%;max-height:72vh;height:auto}
+.tour .cap{display:flex;align-items:center;gap:8px;margin-top:8px}.tour .cap b{flex:1}
+.tour .nav{width:44px;height:44px;border-radius:50%;border:0;background:#1f4d2b;color:#fff;font-size:20px;cursor:pointer}
+.tour .dots{display:flex;gap:5px;justify-content:center;margin-top:8px;flex-wrap:wrap}.tour .dots span{width:8px;height:8px;border-radius:50%;background:#cfd6cc}.tour .dots span.on{background:#1f4d2b}
+/* checklist + form */
 .try{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;align-items:start;padding:12px 0;border-bottom:1px solid #eef1ed}.try:last-child{border-bottom:0}
 .try .q{font-weight:700}.try .how{grid-column:2}.try .ans{grid-column:2;display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
-.try .ans label{border:1px solid #cfd6cc;border-radius:16px;padding:4px 12px;cursor:pointer;font-size:14px;background:#fff}
-.try .ans input{display:none}.try .ans input:checked+span{font-weight:700}
-.try .ans label:has(input:checked){background:#1f4d2b;color:#fff;border-color:#1f4d2b}
-.try input.note{grid-column:2;width:100%;box-sizing:border-box;margin-top:6px;padding:7px 9px;border:1px solid #d5dbd2;border-radius:8px;font-size:14px}
+.try .ans label{border:1px solid #cfd6cc;border-radius:16px;padding:5px 12px;cursor:pointer;font-size:14px;background:#fff}
+.try .ans input{display:none}.try .ans label:has(input:checked){background:#1f4d2b;color:#fff;border-color:#1f4d2b}
+.try input.note{grid-column:2;width:100%;box-sizing:border-box;margin-top:6px;padding:8px 9px;border:1px solid #d5dbd2;border-radius:8px;font-size:15px}
 .emoji{font-size:22px;line-height:1.2}
 label.f{display:block;margin:12px 0 4px;font-weight:700}
-textarea,input[type=text],select{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #d5dbd2;border-radius:8px;font:inherit;font-size:15px;background:#fff}
+textarea,input[type=text],select{width:100%;box-sizing:border-box;padding:10px;border:1px solid #d5dbd2;border-radius:8px;font:inherit;font-size:16px;background:#fff}
 textarea{min-height:70px}
 .sticky{position:sticky;bottom:0;background:#f3f5f2;padding:10px 0;border-top:1px solid #e1e5df}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1b1f1b;color:#fff;padding:10px 16px;border-radius:20px;display:none;z-index:9}
-.steps img{max-width:100%;border:1px solid #e1e5df;border-radius:10px;margin-top:8px}
 </style></head><body>
 <header><div class="wrap">
 <h1>Fleet+ <small>beta</small></h1>
-<p class="lead">Thanks for testing! Fleet+ is a free add-on for <b>Kress Fleet</b> (fleet.kress.com): every map and mower on one screen, a scheduler you can talk to (“park all mowers 3–6am tonight for irrigation”), stuck-spot patterns and a maintenance log. This page takes about <b>20 minutes</b>: install, try a few things, and send me your answers from the form at the bottom.</p>
+<p class="lead">Thanks for testing! Fleet+ is a free add-on for <b>Kress Fleet</b> (fleet.kress.com): every map and mower on one screen, a scheduler you can talk to (“park all mowers 3–6am tonight for irrigation”, “go mow #5 rough”), stuck-spot patterns and a maintenance log. Plan on about <b>20 minutes</b>, then send me your answers from the form at the bottom.</p>
 <p class="muted" style="color:#cfe0d3;margin:10px 0 0">— Benton Hodges, Mountain West Turf Tech</p>
 </div></header>
 <div class="wrap">
 
-<div class="card ok"><b>Is it safe to try?</b> Yes. Fleet+ only <b>reads</b> your fleet until you confirm an order, and it shows you the exact change first. Everything in steps 1–3 is read-only or preview-only. Your login stays in your browser; Fleet+ has no server and no account.</div>
+<div class="card ok"><b>Is it safe to try?</b> Yes. Fleet+ only <b>reads</b> your fleet until you confirm an order, and it shows you the exact change first. Your login stays in your browser. Fleet+ has no server and no account.</div>
 
-<h2><span class="n">1</span>Install (2 minutes, on a computer)</h2>
-<div class="card steps">
-<p class="muted" style="margin-top:0">You need Chrome or Edge, and your course's Kress Fleet login.</p>
-<ol>
-<li>Download <a href="https://github.com/slipnsliders/fleet-plus/raw/main/downloads/Fleet-Plus.zip"><b>Fleet-Plus.zip</b></a> and unzip it so the folder is exactly <code>Downloads/Fleet-Plus</code>. <span class="muted">This exact name and place matter: it's how Fleet+ updates itself. No “Fleet-Plus (1)”, and don't move it.</span></li>
-<li>Open <code>chrome://extensions</code> (or <code>edge://extensions</code>) in the address bar, turn on <b>Developer mode</b> (top right), click <b>Load unpacked</b>, and pick the <code>Fleet-Plus</code> folder.</li>
-<li>Go to <a href="https://fleet.kress.com">fleet.kress.com</a> and sign in. Fleet+ opens by itself. Anywhere else on Kress Fleet, there's a green <b>Fleet+</b> button at the bottom right.</li>
-<li>Check the version next to the <b>Fleet+</b> name in the top left. You'll put it in the form below.</li>
-</ol>
-<p class="muted">Phone or iPad (optional): iPhone/iPad needs the free <a href="https://apps.apple.com/app/userscripts/id1463298887">Userscripts</a> app (turn it on under Settings → Safari → Extensions). Android needs Firefox or Edge with Tampermonkey. Then open <a href="https://raw.githubusercontent.com/slipnsliders/fleet-plus/main/downloads/Fleet-Plus.user.js">Fleet-Plus.user.js</a> on the phone and install it.</p>
+<h2>👀 See it first</h2>
+<p class="muted" style="margin:0">Tap through the same tour Fleet+ shows the first time you open it. (Sample course, not your data.)</p>
+<div class="tour" id="tour">
+  <div class="seg" id="tourSeg"><button data-k="phone">📱 Phone</button><button data-k="desktop">💻 Computer</button></div>
+  <div class="frame" id="tourFrame"><img id="tourImg" alt=""></div>
+  <div class="cap"><button class="nav" id="tPrev" aria-label="Previous">‹</button><b id="tourCap"></b><span class="muted" id="tourNum"></span><button class="nav" id="tNext" aria-label="Next">›</button></div>
+  <div class="dots" id="tourDots"></div>
 </div>
 
-<h2><span class="n">2</span>Look around (5 minutes)</h2>
-<p class="muted">Mark each one as you go. Your answers fill in the feedback form below automatically.</p>
+<h2><span class="n">1</span>Install</h2>
+<p class="muted" style="margin:0 0 4px">Pick where you'll use it. You can do both; each takes 3 minutes or less.</p>
+<div class="seg" id="instSeg"><button data-k="ios">📱 iPhone / iPad</button><button data-k="android">🤖 Android</button><button data-k="computer">💻 Computer</button></div>
+
+<div class="pane" id="p-ios"><div class="card">
+<h3 style="margin-top:0">iPhone or iPad (Safari)</h3>
+<ol>
+<li>Install <a href="https://apps.apple.com/app/userscripts/id1463298887"><b>Userscripts</b></a> from the App Store (free). Open it once, then close it.</li>
+<li>Turn it on: <b>Settings → Apps → Safari → Extensions → Userscripts</b> → switch <b>on</b>. Under permissions, set <b>All Websites</b> (or just fleet.kress.com) to <b>Allow</b>. <span class="muted">On older iOS it's Settings → Safari → Extensions.</span></li>
+<li>In <b>Safari</b> (not Chrome), open the install link:<br><a class="btn" href="https://raw.githubusercontent.com/slipnsliders/fleet-plus/main/downloads/Fleet-Plus.user.js">Install Fleet+ on this phone</a><br><span class="muted">You'll see a page of code. That's expected.</span></li>
+<li>Tap the <b>extensions icon</b> in the address bar (puzzle piece, or <kbd>aA</kbd> on older iOS) → <b>Userscripts</b> → <b>Tap to install</b> → <b>Install</b>.</li>
+<li>Go to <a href="https://fleet.kress.com">fleet.kress.com</a> and sign in. If Safari asks about Userscripts on this site, choose <b>Always Allow</b>. Fleet+ opens with a one-minute tour. On any other Kress page, use the green <b>Fleet+ chips</b> at the bottom right (🎤 talk, ⚠ issues, 🗺 map…).</li>
+</ol>
+<h3>📲 Put it on your Home Screen</h3>
+<ol>
+<li>In Safari, on fleet.kress.com, tap <b>Share</b> (the square with the arrow; on iOS 26 tap <b>•••</b> first, then Share).</li>
+<li>Scroll down and tap <b>Add to Home Screen</b>, and name it <b>Fleet+</b>.</li>
+<li><b>Turn OFF “Open as Web App”</b>, then tap <b>Add</b>.</li>
+</ol>
+<div class="card tip" style="margin:8px 0 0"><b>Why the switch matters:</b> since iOS 26, Home Screen icons open as separate “web apps” by default, and Safari extensions like Userscripts don't run there, so Fleet+ wouldn't load. With the switch off, the icon opens in Safari and Fleet+ comes up by itself.<br><span class="muted">No switch on your phone? Tap the new icon once. If Kress opens <i>without</i> the green Fleet+ chips, delete the icon and use the <b>Shortcuts</b> app instead: <b>+</b> → add action <b>Open URLs</b> → type <code>https://fleet.kress.com</code> → tap the shortcut's name at the top → <b>Add to Home Screen</b>.</span></div>
+</div></div>
+
+<div class="pane" id="p-android"><div class="card">
+<h3 style="margin-top:0">Android (Firefox)</h3>
+<ol>
+<li>Install <a href="https://play.google.com/store/apps/details?id=org.mozilla.firefox"><b>Firefox</b></a> from the Play Store. Chrome on Android doesn't take add-ons.</li>
+<li>In Firefox: <b>⋮ menu → Add-ons → Add-ons manager</b>, find <b>Tampermonkey</b>, tap <b>+</b> and <b>Add</b>.</li>
+<li>In Firefox, open the install link:<br><a class="btn" href="https://raw.githubusercontent.com/slipnsliders/fleet-plus/main/downloads/Fleet-Plus.user.js">Install Fleet+ on this phone</a><br>Tampermonkey shows an install page → tap <b>Install</b>.</li>
+<li>Go to <a href="https://fleet.kress.com">fleet.kress.com</a> and sign in. Fleet+ opens with a one-minute tour. On any other Kress page, use the green <b>Fleet+ chips</b> at the bottom right.</li>
+</ol>
+<h3>📲 Put it on your Home Screen</h3>
+<ol>
+<li>In Firefox, on fleet.kress.com: <b>⋮ menu → Add to Home screen</b> (it may say <b>Add app to Home screen</b> or <b>Install</b>), name it <b>Fleet+</b> → <b>Add</b>.</li>
+<li>Tap the new icon once to check. You should see Fleet+ (or its green chips). If they're missing, remove the icon and use a Firefox bookmark instead.</li>
+</ol>
+</div></div>
+
+<div class="pane" id="p-computer"><div class="card">
+<h3 style="margin-top:0">Computer (Chrome or Edge)</h3>
+<ol>
+<li>Download <a href="https://github.com/slipnsliders/fleet-plus/raw/main/downloads/Fleet-Plus.zip"><b>Fleet-Plus.zip</b></a> and unzip it so the folder is exactly <code>Downloads/Fleet-Plus</code>. <span class="muted">That exact name and place is how Fleet+ updates itself: no “Fleet-Plus (1)”, and don't move it.</span></li>
+<li>Type <code>chrome://extensions</code> (or <code>edge://extensions</code>) in the address bar, turn on <b>Developer mode</b> (top right), click <b>Load unpacked</b>, and pick the <code>Fleet-Plus</code> folder.</li>
+<li>Go to <a href="https://fleet.kress.com">fleet.kress.com</a> and sign in. Fleet+ opens with a one-minute tour.</li>
+<li>Optional: pin Fleet+ (puzzle-piece icon in the toolbar). Its pop-up has <b>Update now</b> and desktop alerts.</li>
+</ol>
+<p class="muted">Leave Chrome running on a shop computer and Fleet+ keeps an eye on the fleet every 10 minutes, with no Kress tab open.</p>
+</div></div>
+
+<p class="muted">Check the version next to the <b>Fleet+</b> name (top left on a computer, ⚙ under More on a phone). You'll put it in the form.</p>
+
+<h2><span class="n">2</span>Name your zones first (5 minutes)</h2>
+<div class="card">
+<p style="margin-top:0">This is what lets you say <i>“go mow #5 rough”</i> or <i>“keep mowers off the back nine tonight”</i>. Fleet+ shows each zone in orange on the map, and you say what it is, the way you'd tell the crew:</p>
+<ul>
+<li>“rough on 5 by the bridge up to the green” → <b>05 Rough</b>, nickname “bridge”</li>
+<li>“left rough on 14 near the cart path” → <b>14 Rough L</b></li>
+<li>“event lawn by the clubhouse” → <b>Event Lawn</b></li>
+</ul>
+<p><b>How:</b> Fleet+ → <b>⚙ Settings → 🏷 Zone names → ▶ Start naming</b> (on a phone: <b>More → 🏷 Zone names</b>). Type, or tap 🎤 and talk, then <b>Save &amp; next</b>. About 10 seconds a zone. Kress keeps its own names; Fleet+ never renames anything in Kress.</p>
+<p class="muted" style="margin-bottom:0">More on naming: <a href="https://github.com/slipnsliders/fleet-plus/blob/main/ZONES.md">ZONES.md</a></p>
+</div>
+<div class="card" id="zonesQ"></div>
+
+<h2><span class="n">3</span>Look around (5 minutes)</h2>
+<p class="muted">Mark each one as you go. Your answers fill in the form below automatically and are saved on this device.</p>
 <div class="card" id="look"></div>
 
-<h2><span class="n">3</span>Try the scheduler (10 minutes, nothing is sent)</h2>
-<p class="muted">Use <b>Discard</b> at the end of each one, or untick <b>Send to mowers</b>. Nothing reaches your mowers until you press a confirm button.</p>
+<h2><span class="n">4</span>Try the scheduler (5 minutes, nothing is sent)</h2>
+<p class="muted">Finish each one with <b>Discard</b>. Nothing reaches your mowers until you press a confirm button.</p>
 <div class="card" id="sched"></div>
 
-<h2><span class="n">4</span>Optional: one real order (5 minutes)</h2>
+<h2><span class="n">5</span>Optional: one real order</h2>
 <div class="card warn">
 <p style="margin-top:0">Only if you're comfortable, and on a mower that isn't critical today:</p>
 <ol>
-<li>In the Scheduler, type <code>park [mower name] for 1 hour for testing</code> and press <b>Save order</b>.</li>
+<li>Scheduler → type <code>park [mower name] for 1 hour for testing</code> → <b>Save order</b>.</li>
 <li>If the mower is online, Fleet+ offers <b>⏸ Pause mower</b>. That's the mower's own pause, and it restarts by itself after an hour. Otherwise it offers a schedule edit and shows exactly what changes.</li>
-<li>Check the mower (or its schedule) in the Kress app.</li>
-<li>Back in Fleet+, press <b>Cancel</b> on the order. The mower goes back to normal right away.</li>
+<li>Check the mower in the Kress app. Then press <b>Cancel</b> on the order in Fleet+. The mower goes back to normal right away.</li>
 </ol>
 </div>
 <div class="card" id="real"></div>
 
-<h2><span class="n">5</span>Send me your feedback (2 minutes)</h2>
+<h2><span class="n">6</span>Send me your feedback (2 minutes)</h2>
 <div class="card">
 <label class="f" for="who">Your name and course</label><input type="text" id="who" placeholder="e.g. Sam, Pine Valley GC">
-<label class="f" for="setup">Your setup</label><input type="text" id="setup" placeholder="e.g. 6 mowers (KR236), 2 maps, fleet commander login, Chrome on Windows">
-<label class="f" for="ver">Fleet+ version shown (top left)</label><input type="text" id="ver" placeholder="e.g. v0.10.0">
+<label class="f" for="setup">Your setup</label><input type="text" id="setup" placeholder="e.g. 6 mowers (KR236), 2 maps, fleet commander login, iPhone + Chrome on Windows">
+<label class="f" for="ver">Fleet+ version shown</label><input type="text" id="ver" placeholder="e.g. v0.11.0">
 <label class="f" for="health">Health check <span class="muted">(Fleet+ → ⚙ Settings → 🩺 Health check → 📋 Copy the report, then paste here. It leaves out your name and locations.)</span></label><textarea id="health" placeholder="Paste the report here"></textarea>
 <label class="f" for="confusing">What confused you, or didn't work the way you expected?</label><textarea id="confusing"></textarea>
 <label class="f" for="daily">What would make you open Fleet+ every morning instead of the Kress app?</label><textarea id="daily"></textarea>
@@ -83,40 +152,87 @@ textarea{min-height:70px}
 <button class="btn" id="copy">📋 Copy my feedback</button>
 <a class="btn ghost" id="mail" href="#">✉️ Email it</a>
 <a class="btn ghost" id="sms" href="#">💬 Text it</a>
-<div class="muted" id="saved">Your answers are saved on this device, so you can come back later.</div>
+<div class="muted">Your answers are saved on this device, so you can come back later.</div>
 </div>
 </div>
 
 <h2>Good to know</h2>
 <div class="card">
 <ul>
-<li><b>How orders change your mowers:</b> a park that starts now uses the mowers' <b>own pause</b>, and they restart by themselves. Parks later in the week edit that map's weekly schedule for the window, and Fleet+ puts the original back afterward. If someone changes the schedule in the Kress app meanwhile, Fleet+ stops and asks instead of overwriting.</li>
+<li><b>How orders change your mowers:</b> a park that starts now uses the mowers' <b>own pause</b>, and they restart by themselves. A park later in the week edits that map's weekly schedule for the window, and Fleet+ puts the original back afterward. If someone changes the schedule in the Kress app meanwhile, Fleet+ stops and asks before touching it.</li>
 <li><b>Undo everything:</b> press <b>Cancel</b> on each order, or type <code>resume all mowers</code>.</li>
-<li><b>Putting schedules back</b> happens automatically while Chrome is running on that computer (no Kress tab or reload needed), or the next time Fleet+ opens.</li>
+<li><b>Putting schedules back</b> happens automatically while Chrome is running on a computer with Fleet+ (no Kress tab needed), or the next time Fleet+ opens on any of your devices.</li>
 <li><b>Stuck-spot patterns</b> start empty. Fleet+ records errors from the day you install it.</li>
 <li><b>Privacy:</b> Fleet+ talks only to Kress (your data), Open-Meteo (weather for your course) and GitHub (update checks). No accounts, no tracking. Orders and notes stay on your device.</li>
+<li><b>Replay the tour</b> any time: ⚙ Settings → 🧭 Take the tour (phone: More → 🧭).</li>
 <li>Fleet+ isn't made by or affiliated with Kress or Positec.</li>
 </ul>
-<p class="muted">More detail: <a href="https://github.com/slipnsliders/fleet-plus/blob/main/ZONES.md">naming zones so you can say “mow #5 rough”</a> · <a href="index.html">screenshots and features</a> · <a href="https://github.com/slipnsliders/fleet-plus/blob/main/RELEASE_NOTES.md">what's new</a></p>
+<p class="muted">More: <a href="index.html">all screenshots and features</a> · <a href="https://github.com/slipnsliders/fleet-plus/blob/main/RELEASE_NOTES.md">what's new</a></p>
 </div>
 </div>
 <div id="toast"></div>
 <script>
+// ---------- tour carousel ----------
+const TOUR = [
+  ['00', 'Fleet+ opens with a one-minute tour'],
+  ['01', '① First: name your zones, so you can say “go mow #5 rough”'],
+  ['02', 'Overview: every mower on every map'],
+  ['03', 'Scheduler: type or say it, and see the plan before anything is sent'],
+  ['05', '💧 Irrigation lockout: hours, nights, holes'],
+  ['06', '⏸ Parks that start now use the mowers’ own pause'],
+  ['07', 'Map: mowers, base stations, no-go areas, zones'],
+  ['08', 'Issues & stuck tracker: pinned where it happened'],
+  ['09', 'Week: every mower’s week, with your orders on top'],
+  ['10', 'Maintenance log: blades, service history, CSV'],
+  ['11', 'Settings: health check, backups, replay the tour'],
+];
+const isPhoneUA = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 700;
+let tk = isPhoneUA ? 'phone' : 'desktop'; let ti = 0;
+const timg = document.getElementById('tourImg');
+function showTour() {
+  const [n, cap] = TOUR[ti];
+  timg.src = `img/tour/tour-${tk}-${n}.jpg`; timg.alt = cap; timg.style.maxWidth = tk === 'phone' ? '330px' : '100%';
+  document.getElementById('tourCap').textContent = cap; document.getElementById('tourNum').textContent = `${ti + 1}/${TOUR.length}`;
+  document.getElementById('tourDots').innerHTML = TOUR.map((_, i) => `<span class="${i === ti ? 'on' : ''}"></span>`).join('');
+  document.querySelectorAll('#tourSeg button').forEach((b) => b.classList.toggle('on', b.dataset.k === tk));
+  const nx = TOUR[(ti + 1) % TOUR.length][0]; new Image().src = `img/tour/tour-${tk}-${nx}.jpg`;
+}
+document.getElementById('tPrev').onclick = () => { ti = (ti - 1 + TOUR.length) % TOUR.length; showTour(); };
+document.getElementById('tNext').onclick = () => { ti = (ti + 1) % TOUR.length; showTour(); };
+document.getElementById('tourFrame').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); ti = e.clientX < r.left + r.width / 3 ? (ti - 1 + TOUR.length) % TOUR.length : (ti + 1) % TOUR.length; showTour(); };
+let sx = null; const fr = document.getElementById('tourFrame');
+fr.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, { passive: true });
+fr.addEventListener('touchend', (e) => { if (sx == null) return; const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 40) { ti = (ti + (dx < 0 ? 1 : -1) + TOUR.length) % TOUR.length; showTour(); } sx = null; });
+document.querySelectorAll('#tourSeg button').forEach((b) => { b.onclick = () => { tk = b.dataset.k; showTour(); }; });
+showTour();
+
+// ---------- install tabs ----------
+const ua = navigator.userAgent; let ik = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && 'ontouchend' in document) ? 'ios' : /Android/.test(ua) ? 'android' : 'computer';
+function showInst() { document.querySelectorAll('#instSeg button').forEach((b) => b.classList.toggle('on', b.dataset.k === ik)); document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('on', p.id === 'p-' + ik)); }
+document.querySelectorAll('#instSeg button').forEach((b) => { b.onclick = () => { ik = b.dataset.k; showInst(); }; });
+showInst();
+
+// ---------- checklist + feedback ----------
+const ZONES = [
+  ['install', '📲', 'Install', 'Did the install work on your device? Which one(s)?'],
+  ['homescreen', '🏠', 'Home Screen icon', 'If you added the icon: does it open Kress <b>with</b> the green Fleet+ button?'],
+  ['zones', '🏷', 'Name your zones', 'Did naming 3–4 zones make sense? How are your zones named in Kress today (e.g. “Zone 3”, “Hole 5 rough”)?'],
+];
 const LOOK = [
+  ['tour', '🧭', 'The tour', 'Did the tour make sense, and was it the right length?'],
   ['overview', '🗺', 'Overview', 'Do all your maps and mowers show up, with the right status and battery?'],
   ['map', '📍', 'Map', 'Do your maps look right, and are mowers where you’d expect them?'],
   ['week', '▦', 'Week', 'Does the week match the schedule you set in Kress?'],
   ['care', '🔧', 'Maintenance', 'Do “blade hours left” match Kress’s own maintenance page?'],
 ];
 const SCHED = [
-  ['type', '⌨️', 'Type an order', 'Scheduler → type <code>park all mowers 3-6am tonight for irrigation</code>. Does the plan and “What this blocks” match your real schedule? Then <b>Discard</b>.'],
-  ['voice', '🎤', 'Say an order', 'Tap 🎤 and say “park all mowers from three to six a.m. tonight for irrigation”. Did it hear you right? (On iPhone, use the keyboard’s dictation key if there’s no 🎤.) Then <b>Discard</b>.'],
+  ['type', '⌨️', 'Type an order', 'Scheduler → type <code>park all mowers 3-6am tonight for irrigation</code>. Does the plan, and “What this blocks”, match your real schedule? Then <b>Discard</b>.'],
+  ['voice', '🎤', 'Say an order', 'Tap 🎤 and say “park all mowers from three to six a.m. tonight for irrigation”. Did it hear you right? (On iPhone, the keyboard’s dictation key works too.) Then <b>Discard</b>.'],
+  ['mow', '🚜', 'Mow by name', 'Type <code>go mow</code> plus a zone you named (e.g. <code>go mow #5 rough</code>). Are the right zones orange on the map? Then <b>Discard</b>.'],
   ['irrig', '💧', 'Irrigation lockout', 'In the 💧 panel, pick tonight, your usual hours and one hole → <b>Preview lockout</b>. Does it look right? Then <b>Discard</b>.'],
-  ['zones', '🏷', 'Name a few zones', '⚙ Settings → 🏷 Zone names → ▶ Start naming. Each zone lights up on the map; say what it is (“rough on 5 by the bridge”). Do 3 or 4. How are your zones named in Kress today?'],
-  ['mow', '🚜', 'Mow by name', 'Type <code>go mow</code> plus one of the zones you just named (e.g. <code>go mow #5 rough</code>). Are the right zones orange on the map? Then <b>Discard</b>.'],
-  ['issues', '⚠️', 'Issues & stuck tracker', 'Issues → 📋 Stuck tracker. Anything there yet? (It fills up over the next days.)'],
 ];
 const REAL = [['real', '⏸', 'Real order (optional)', 'Did the park and the cancel work, and did Kress show the change?']];
+const ALL = [...ZONES, ...LOOK, ...SCHED, ...REAL];
 const ANS = [['yes', '✅ Yes'], ['partly', '🟡 Partly'], ['no', '❌ No'], ['skip', '⏭ Skipped']];
 const KEY = 'fleetplus-beta-feedback-v1';
 let S = {}; try { S = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { S = {}; }
@@ -127,15 +243,15 @@ function block(id, items) {
     <div class="ans">${ANS.map(([v, l]) => `<label><input type="radio" name="${k}" value="${v}" ${S[k] === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
     <input class="note" data-note="${k}" placeholder="Note (optional)" value="${esc(S[k + '_note'] || '')}"></div>`).join('');
 }
-block('look', LOOK); block('sched', SCHED); block('real', REAL);
+block('zonesQ', ZONES); block('look', LOOK); block('sched', SCHED); block('real', REAL);
 document.addEventListener('change', (e) => { if (e.target.type === 'radio') { S[e.target.name] = e.target.value; save(); update(); } });
-document.addEventListener('input', (e) => { if (e.target.dataset.note) S[e.target.dataset.note + '_note'] = e.target.value; else if (e.target.id) S[e.target.id] = e.target.value; save(); update(); });
+document.addEventListener('input', (e) => { if (e.target.dataset && e.target.dataset.note) S[e.target.dataset.note + '_note'] = e.target.value; else if (e.target.id) S[e.target.id] = e.target.value; save(); update(); });
 ['who', 'setup', 'ver', 'health', 'confusing', 'daily', 'wish', 'rating'].forEach((id) => { const el = document.getElementById(id); if (S[id]) el.value = S[id]; el.addEventListener('change', () => { S[id] = el.value; save(); update(); }); });
 function report() {
   const L = (items) => items.map(([k, , q]) => { const a = ANS.find(([v]) => v === S[k]); return `${a ? a[1] : '— not answered'}  ${q}${S[k + '_note'] ? ' — ' + S[k + '_note'] : ''}`; }).join('\n');
-  return `FLEET+ BETA FEEDBACK\n${S.who || '(name/course)'}\nSetup: ${S.setup || '-'}\nVersion: ${S.ver || '-'}\nOverall: ${S.rating || '-'}\n\nLOOK AROUND\n${L(LOOK)}\n\nSCHEDULER\n${L(SCHED)}\n${L(REAL)}\n\nCONFUSING / DIDN'T WORK\n${S.confusing || '-'}\n\nWOULD MAKE ME USE IT DAILY\n${S.daily || '-'}\n\nWISH\n${S.wish || '-'}\n\nHEALTH CHECK\n${S.health || '(not pasted)'}\n`;
+  return `FLEET+ BETA FEEDBACK\n${S.who || '(name/course)'}\nSetup: ${S.setup || '-'}\nVersion: ${S.ver || '-'}\nOverall: ${S.rating || '-'}\n\nINSTALL & ZONES\n${L(ZONES)}\n\nLOOK AROUND\n${L(LOOK)}\n\nSCHEDULER\n${L(SCHED)}\n${L(REAL)}\n\nCONFUSING / DIDN'T WORK\n${S.confusing || '-'}\n\nWOULD MAKE ME USE IT DAILY\n${S.daily || '-'}\n\nWISH\n${S.wish || '-'}\n\nHEALTH CHECK\n${S.health || '(not pasted)'}\n`;
 }
-const TO_EMAIL = ''; const TO_SMS = ''; // filled in by Benton
+const TO_EMAIL = ''; const TO_SMS = ''; // Benton's address and number go here
 function update() {
   const r = report();
   document.getElementById('mail').href = `mailto:${TO_EMAIL}?subject=${encodeURIComponent('Fleet+ beta feedback' + (S.who ? ' — ' + S.who : ''))}&body=${encodeURIComponent(r)}`;

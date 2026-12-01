@@ -10,6 +10,7 @@ CV=$(grep -m1 -oP "VERSION = '\K[\d.]+" extension/core.js)
 node test/engine.test.js >/dev/null || { echo "Tests failed; not building."; exit 1; }
 node test/runner.test.mjs >/dev/null || { echo "Runner tests failed; not building."; exit 1; }
 echo "Fleet+ $V"
+timeout 300 python3 test/ui_layout.py >/dev/null 2>&1 || { echo "Layout test failed; not building."; exit 1; }
 mkdir -p "$OUT"
 
 # Computer: unpacked folder (what updater.js copies from), its fingerprint list, and a zip for first installs.

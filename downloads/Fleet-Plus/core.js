@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.10.0';
+  const VERSION = '0.11.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -1135,6 +1135,13 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.11.0': [
+      '🧭 <b>Take the tour</b>: a one-minute click-through of every screen, on phone and computer. It opens the first time you use Fleet+; replay it from ⚙ Settings (phone: More).',
+      '🏷 <b>Name your zones first</b>: the tour starts there, and on a phone <b>Zone names</b> is now at the top of More.',
+      '🟢 <b>Shortcut chips on Kress pages</b>: 🎤 Tell the fleet, Scheduler, Issues (with a count), Map, Week and Fleet+, at the bottom right of every Kress Fleet page. Tap – to shrink them back to one button.',
+      '📍 <b>Stuck tracker map</b> is now first on Issues: bigger, zoomed to where it happened, numbered pins, and a tab for each map.',
+      '↕ Fixed: on phones (and the Issues page on computers) you couldn’t scroll to the bottom of some screens.',
+    ],
     '0.10.0': [
       '⏸ <b>Parks that start now use the mowers’ own pause.</b> “Park Range 1 for 2 hours for aerification”: Fleet+ tells each mower to pause its mowing plan, and the mower <b>restarts on its own</b> when the time is up. The schedule isn’t touched, so nothing needs putting back, even if every browser is closed. Offline mowers and later windows still use a schedule edit.',
       '⏸ Mowers show <b>“plan paused, 1 h 40 min left”</b> (including pauses set in the Kress app). Cancelling a pause order or saying “resume all mowers” ends the pause right away.',

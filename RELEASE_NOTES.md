@@ -1,5 +1,13 @@
 # Fleet+ release notes
 
+## 0.11.0 — 2026-12-01 (beta): the tour
+- **🧭 Click-through tour** of the real screens with a spotlight on each one, on desktop and phone: naming zones first, then Overview, Scheduler, 🎤 voice, 💧 irrigation lockout, ⏸ mower pause, Map, stuck tracker, Week, maintenance log, Settings. It runs the first time Fleet+ opens; replay it from ⚙ Settings → 🧭 Take the tour (phone: More → 🧭). “Start naming now” jumps straight into the zone walkthrough.
+- On phones, **Zone names** is first in More.
+- **🟢 Shortcut chips on Kress pages** replace the single Fleet+ button: 🎤 Tell the fleet (opens the Scheduler and starts listening), 📋 Scheduler/Orders (with a count of running orders), ⚠ Issues (red, with a count), 🗺 Map, ▦ Week, Fleet+. On phones they're icons. **–** shrinks them back to one Fleet+ button, and **⋯** brings them back.
+- **📍 Stuck tracker map** moved to the top of Issues: bigger, with a heavy border, zoomed to the events (🗺 Whole map to zoom out), pins on the same spot merged into a numbered bubble in the colour of the worst status, a tab for each map with counts, and it stays in view while you scroll the list on a computer.
+- **Fixed scrolling:** on phones the screen area could grow taller than the phone, so the bottom of long screens was cut off. On computers, the Fleet+ chip shared a style name with the main screen and could break scrolling. Every screen now scrolls to its last item above the tab bar (tested on all screens, phone and desktop).
+- **Beta tester page** at [slipnsliders.github.io/fleet-plus/beta.html](https://slipnsliders.github.io/fleet-plus/beta.html): a swipeable tour (phone/computer), iPhone, Android and computer install tabs, Home Screen shortcuts that keep Fleet+ working (iOS 26: turn off “Open as Web App”), zone naming as step 2, and a feedback form that sends one report by copy, email or text.
+
 ## 0.10.0 — 2026-12-01 (beta): the mowers' own pause
 - **⏸ Parks that start now use the mowers' own pause** instead of editing the schedule. Kress mowers have a built-in "pause mowing plan for N minutes" (`sc.paused`). Fleet+ sends it over the same MQTT link the Kress Fleet portal uses (AWS IoT, per-mower command topic). The mower counts it down and **restarts on its own**, so nothing needs restoring and no browser has to stay open. Up to 24 h per order.
 - The pause is offered first for any one-off park that starts within 10 minutes, when every target mower is online. Fleet+ checks that each mower reports the pause back. If any mower can't be reached, it undoes the pauses that took and falls back to a schedule edit. Later windows, repeats, zone keep-offs and offline mowers still use the schedule edit.

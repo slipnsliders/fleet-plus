@@ -19,14 +19,14 @@
   const rawLoad = async () => { try { if (hasChrome) return (await chrome.storage.local.get(KEY))[KEY] || {}; return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
   const rawSave = async (v) => { try { if (hasChrome) await chrome.storage.local.set({ [KEY]: v }); else localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* blocked */ } };
   const FEATURE_DEFAULTS = { weather: true, history: true, stack: true, chips: true };
-  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, problemsOnly: false, zoneAliases: {}, zoneLabels: {}, irrigation: null, issueLog: {}, spotFixes: [], service: {}, runner: null };
+  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, fabMini: false, problemsOnly: false, zoneAliases: {}, zoneLabels: {}, irrigation: null, issueLog: {}, spotFixes: [], service: {}, runner: null, tourDone: false };
   const feat = (k) => (S.features && k in S.features ? S.features[k] : FEATURE_DEFAULTS[k]) !== false;
   let S = Object.assign({}, DEFAULTS);
   let mapsDirty = false;
   /** Save without clobbering what the background worker wrote meanwhile. */
   async function persist() {
     const fresh = Object.assign({}, DEFAULTS, await rawLoad());
-    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, problemsOnly: !!S.problemsOnly, zoneAliases: S.zoneAliases || {}, zoneLabels: S.zoneLabels || {}, irrigation: S.irrigation || null, issueLog: S.issueLog || {}, spotFixes: S.spotFixes || [], service: S.service || {}, runner: S.runner || null });
+    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, fabMini: !!S.fabMini, problemsOnly: !!S.problemsOnly, zoneAliases: S.zoneAliases || {}, zoneLabels: S.zoneLabels || {}, irrigation: S.irrigation || null, issueLog: S.issueLog || {}, spotFixes: S.spotFixes || [], service: S.service || {}, runner: S.runner || null, tourDone: !!S.tourDone });
     out.history = C.mergeHistory(fresh.history, S.history);
     const evs = {}; [...(fresh.events || []), ...(S.events || [])].forEach((e) => { evs[e.at + e.text] = e; });
     out.events = Object.values(evs).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 200);
@@ -176,7 +176,11 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   root.innerHTML = `<style>
   :host{all:initial}*{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-  .fab{position:fixed;right:16px;bottom:16px;z-index:2147483646;background:#1f4d2b;color:#fff;border:0;border-radius:28px;padding:12px 18px;font-size:15px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer}
+  .fabs{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:2147483646;display:flex;flex-wrap:wrap-reverse;gap:8px;justify-content:flex-end;align-items:center;max-width:calc(100vw - 32px);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  .fchip{background:#fff;color:#1f4d2b;border:1.5px solid #1f4d2b;border-radius:22px;padding:9px 14px;font-size:14px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.2);cursor:pointer;white-space:nowrap;line-height:1.2}
+  .fchip:hover{background:#eef4ee}.fchip.primary{background:#1f4d2b;color:#fff;font-size:15px;padding:10px 18px}.fchip.primary:hover{background:#173d22}
+  .fchip.bad{background:#c0392b;border-color:#c0392b;color:#fff}.fchip.min{padding:9px 11px;color:#6b756b;border-color:#c9d0c6}
+  @media (max-width:600px){.fchip .lbl{display:none}.fchip{padding:10px 12px;font-size:16px}.fchip.primary{font-size:15px}}
   .app{position:fixed;inset:0;z-index:2147483647;background:#f3f5f2;color:#1b1f1b;display:none;font-size:14px}
   .app.open{display:grid;grid-template-columns:220px 1fr;grid-template-rows:100%;height:100vh}
   .side{background:#173d22;color:#dfe9e0;display:flex;flex-direction:column;padding:14px 10px;gap:2px;overflow:auto;height:100vh}
@@ -187,13 +191,13 @@
   .side .sep{font-size:11px;text-transform:uppercase;letter-spacing:.06em;opacity:.55;padding:14px 10px 4px}
   .side .foot{margin-top:auto;font-size:12px;opacity:.75;padding:10px}
   .side .foot label{display:flex;gap:6px;align-items:center;margin-top:6px;cursor:pointer}
-  .main{overflow:auto;display:flex;flex-direction:column;min-width:0;height:100vh}
+  .main{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column;min-width:0;min-height:0;height:100vh;height:100dvh}.content{padding-bottom:48px}
   .top{display:flex;align-items:center;gap:10px;padding:12px 20px;background:#fff;border-bottom:1px solid #e1e5df;position:sticky;top:0;z-index:2}
   .top h1{font-size:18px;margin:0;flex:1}.content{padding:18px 20px;flex:1}
   .btn{border:0;border-radius:9px;padding:9px 14px;font-size:14px;font-weight:600;cursor:pointer;background:#1f4d2b;color:#fff}
   .btn.ghost{background:#eef1ed;color:#1f4d2b}.btn.danger{background:#fde0de;color:#a3261b}.btn.sm{padding:6px 10px;font-size:13px}.btn:disabled{opacity:.45;cursor:not-allowed}
   .card{background:#fff;border:1px solid #e1e5df;border-radius:12px;padding:14px;margin-bottom:12px}
-  .muted{color:#6b756b;font-size:13px}.zmaps{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,420px));gap:10px}.svcform{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.svcform .svcNote{flex:1;min-width:180px}.svcform .svcHrs{width:96px}.svc{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;padding:6px 0;border-bottom:1px solid #e6ebe6}.svc button{border:0;background:none;color:#9aa39a;cursor:pointer}.trkgrid{display:grid;grid-template-columns:minmax(280px,1fr) minmax(300px,1fr);gap:12px;align-items:start}@media(max-width:900px){.trkgrid{grid-template-columns:1fr}}.trklist{max-height:640px;overflow:auto}.trk{padding:9px 14px;border-bottom:1px solid #e6ebe6;cursor:pointer}.trk.sel{background:#fff6e8}.trk:last-child{border-bottom:0}.trkform{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;cursor:default}.trkform input[type=text],.trkform #trkNote{flex:1;min-width:160px}.trkf select{max-width:200px}.walkgrid{display:grid;grid-template-columns:minmax(260px,1.1fr) 1fr;gap:16px;margin-top:10px}@media(max-width:820px){.walkgrid{grid-template-columns:1fr}}.irr summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.irr summary::-webkit-details-marker{display:none}.irrgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px}.irrgrid label{display:flex;flex-direction:column;gap:3px}.irrgrid input,.irrgrid select{width:100%;box-sizing:border-box}.irrsay{margin-top:8px;padding:8px 10px;background:#eef4fb;border-radius:8px;color:#1d4f80;font-size:14px}.chip.sel{background:#1f4d2b;color:#fff;border-color:#1f4d2b}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .muted{color:#6b756b;font-size:13px}.tspot{position:fixed;border-radius:10px;border:3px solid #f0b429;z-index:2147483600;pointer-events:none}.tdim{position:fixed;background:rgba(10,20,12,.5);z-index:2147483600}.tcard{position:fixed;z-index:2147483601;background:#fff;border-radius:14px;padding:14px 16px;box-shadow:0 12px 40px rgba(0,0,0,.35);font-size:15px;line-height:1.45;color:#1b1f1b}.tcard .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.zmaps{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,420px));gap:10px}.svcform{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.svcform .svcNote{flex:1;min-width:180px}.svcform .svcHrs{width:96px}.svc{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;padding:6px 0;border-bottom:1px solid #e6ebe6}.svc button{border:0;background:none;color:#9aa39a;cursor:pointer}.trkgrid{display:grid;grid-template-columns:minmax(320px,1.25fr) minmax(300px,1fr);gap:12px;align-items:start}@media(max-width:900px){.trkgrid{grid-template-columns:1fr}}.trkmap{padding:12px;border:2px solid #1f4d2b}@media(min-width:901px){.trkmap{position:sticky;top:8px}}.trkmap .svgwrap svg{min-height:300px;background:#eef6ef;border-radius:8px}.trklegend{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:14px;font-weight:600}.trklegend i{display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:5px;vertical-align:-2px;border:2px solid #fff;box-shadow:0 0 0 1px #ccc}.trklist{max-height:640px;overflow:auto}.trk{padding:9px 14px;border-bottom:1px solid #e6ebe6;cursor:pointer}.trk.sel{background:#fff6e8}.trk:last-child{border-bottom:0}.trkform{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;cursor:default}.trkform input[type=text],.trkform #trkNote{flex:1;min-width:160px}.trkf select{max-width:200px}.walkgrid{display:grid;grid-template-columns:minmax(260px,1.1fr) 1fr;gap:16px;margin-top:10px}@media(max-width:820px){.walkgrid{grid-template-columns:1fr}}.irr summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.irr summary::-webkit-details-marker{display:none}.irrgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px}.irrgrid label{display:flex;flex-direction:column;gap:3px}.irrgrid input,.irrgrid select{width:100%;box-sizing:border-box}.irrsay{margin-top:8px;padding:8px 10px;background:#eef4fb;border-radius:8px;color:#1d4f80;font-size:14px}.chip.sel{background:#1f4d2b;color:#fff;border-color:#1f4d2b}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   .pill{display:inline-block;border-radius:999px;padding:2px 8px;font-size:12px;font-weight:600;background:#eef1ed;color:#445}
   .ok{background:#dcf2e1;color:#1d6b33}.warn{background:#fff1d6;color:#8a5a00}.bad{background:#fde0de;color:#a3261b}.info{background:#e1ecfb;color:#1d4f91}
   .k-mowing{background:#2f8a46}.k-home{background:#3b7dd8}.k-returning{background:#7a5cc7}.k-error{background:#c0392b}.k-offline{background:#9aa39a}
@@ -221,16 +225,16 @@
   .sched .c{position:relative;border-bottom:1px solid #eceeea;border-left:1px solid #eceeea;height:30px;background:repeating-linear-gradient(90deg,transparent 0 calc(25% - 1px),#f0f2ef calc(25% - 1px) 25%)}
   .sched .s{position:absolute;top:6px;bottom:6px;background:#7cc48f;border-radius:3px}.sched .p{position:absolute;top:2px;bottom:2px;background:repeating-linear-gradient(45deg,rgba(192,57,43,.55) 0 4px,rgba(192,57,43,.25) 4px 8px);border-radius:3px}
   .sched .now{position:absolute;top:0;bottom:0;width:2px;background:#c0392b}.sched .mh{grid-column:1/-1;font-weight:700;padding:10px 4px 4px;color:#1f4d2b}
-  .drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);background:#fff;box-shadow:-8px 0 24px rgba(0,0,0,.2);z-index:5;overflow:auto;padding:16px}
+  .drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);background:#fff;box-shadow:-8px 0 24px rgba(0,0,0,.2);z-index:5;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:16px;padding-bottom:calc(40px + env(safe-area-inset-bottom))}
   .kv{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:10px 0}.kv div{background:#f3f5f2;border-radius:8px;padding:8px}.kv b{display:block;font-size:16px}
   .tabs{display:none}
   .stack{position:fixed;right:16px;bottom:70px;z-index:2147483646;display:flex;flex-direction:column;gap:8px;align-items:flex-end;max-width:min(340px,calc(100vw - 32px))}
   .scard{background:#fff;border:1px solid #e1e5df;border-left:4px solid #c0392b;border-radius:10px;padding:9px 30px 9px 12px;box-shadow:0 4px 14px rgba(0,0,0,.18);font-size:13px;position:relative;cursor:pointer;width:100%;color:#1b1f1b}
   .scard.order{border-left-color:#d98c1f}.scard b{display:block;font-size:14px}.scard .x{position:absolute;right:8px;top:6px;border:0;background:none;font-size:15px;cursor:pointer;color:#6b756b}
   .stackbar{border:0;background:#1b1f1b;color:#fff;border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}
-  .fab .ct{background:#c0392b;border-radius:999px;padding:1px 7px;margin-left:6px;font-size:12px}
+  .fchip .ct{background:#c0392b;border-radius:999px;padding:1px 7px;margin-left:6px;font-size:12px}
   .modalbg{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:6;display:flex;align-items:center;justify-content:center;padding:16px}
-  .modal{background:#fff;border-radius:14px;max-width:620px;width:100%;max-height:85vh;overflow:auto;padding:18px;box-shadow:0 12px 40px rgba(0,0,0,.3)}
+  .modal{background:#fff;border-radius:14px;max-width:620px;width:100%;max-height:85vh;max-height:85dvh;overflow:auto;overscroll-behavior:contain;padding:18px;box-shadow:0 12px 40px rgba(0,0,0,.3)}
   .modal h3{margin:0 0 8px;font-size:18px;color:#1f4d2b}.modal li{margin:6px 0;font-size:14px}
   .chipx{display:inline-block;border-radius:999px;padding:1px 7px;font-size:11px;font-weight:700;margin:2px 4px 0 0;background:#fff1d6;color:#8a5a00}
   .chipx.r{background:#fde0de;color:#a3261b}.chipx.g{background:#eef1ed;color:#445}
@@ -246,7 +250,7 @@
   .hc{display:grid;grid-template-columns:22px 1fr;gap:6px 8px;font-size:14px;margin:8px 0}
   @media (max-width:819px){
     .mic{width:64px;font-size:26px}.cmdrow textarea{font-size:17px}
-    .app.open{display:flex;flex-direction:column}.main{height:auto;flex:1}.side{display:none}.top{padding:10px 12px}.content{padding:12px;padding-bottom:84px}
+    .app.open{display:flex;flex-direction:column}.main{height:auto;flex:1 1 0;min-height:0}.side{display:none}.top{padding:10px 12px}.content{padding:12px;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
     .tabs{display:flex;position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #dde2dc;z-index:4;padding-bottom:env(safe-area-inset-bottom)}
     .tabs button{all:unset;flex:1;text-align:center;padding:9px 0 10px;font-size:12px;color:#566;cursor:pointer}.tabs button b{display:block;font-size:19px;line-height:1.1}
     .tabs button.on{color:#1f4d2b;font-weight:700}
@@ -258,13 +262,14 @@
   }
   </style>
   <div class="stack" id="stack"></div>
-  <button class="fab" id="fab">Fleet+</button>
+  <div class="fabs" id="fab"><button class="fchip primary" data-fgo="overview">Fleet+</button></div>
   <div class="app" id="app">
     <aside class="side" id="side"></aside>
     <section class="main"><div class="top" id="top"></div><div class="content" id="content"></div></section>
     <nav class="tabs" id="tabs"></nav>
     <div id="drawerHost"></div>
     <div id="modalHost"></div>
+    <div id="tourHost"></div>
   </div>`;
   const $ = (s) => root.querySelector(s);
   const app = $('#app');
@@ -277,7 +282,13 @@
     document.documentElement.style.overflow = open ? 'hidden' : '';
     if (open && !fleet && !loading) refresh();
   }
-  $('#fab').onclick = () => toggle(true);
+  $('#fab').onclick = (e) => {
+    const b = e.target.closest('[data-fgo]'); if (!b) return;
+    const v = b.dataset.fgo;
+    if (v === 'min' || v === 'max') { S.fabMini = v === 'min'; persist(); renderStack(); return; }
+    view = v === 'say' ? 'orders' : v; drawer = null; toggle(true); render();
+    if (v === 'say') { const c = $('#cmd'); if (c) { c.focus(); startVoice(c); } }
+  };
   window.addEventListener('resize', () => { if (app.classList.contains('open')) render(); });
   window.addEventListener('keydown', (e) => {
     if (!app.classList.contains('open') || e.key !== '/' || e.metaKey || e.ctrlKey) return;
@@ -522,7 +533,15 @@
   function svgMap(mp, opts = {}) {
     const extra = [...(opts.clusters || []).map((c) => c.center), ...fleet.mowers.filter((m) => m.map === mp.key && m.gps).map((m) => m.gps)];
     const pr = project([mp], (opts.width || 800) <= 500 ? 40 : 44, opts.width || 800, extra); if (!pr) return '<div class="muted" style="padding:20px">No map outline.</div>';
-    const { f, W, H } = pr; const s = Math.max(W, H) / ((opts.width || 800) <= 500 ? 380 : 800);
+    const { f, W, H } = pr; let s = Math.max(W, H) / ((opts.width || 800) <= 500 ? 380 : 800);
+    // Zoom: crop the view to these points (plus margin) and keep marks the same size on screen
+    let vb = [0, 0, W, H];
+    if (opts.zoomTo && opts.zoomTo.length) {
+      const pts = opts.zoomTo.map(f); let x0 = Math.min(...pts.map((p) => p[0])); let x1 = Math.max(...pts.map((p) => p[0])); let y0 = Math.min(...pts.map((p) => p[1])); let y1 = Math.max(...pts.map((p) => p[1]));
+      const minW = W * (opts.minZoom || 0.35); let w = Math.max(x1 - x0, minW) * 1.35; let h = Math.max(y1 - y0, minW * H / W) * 1.35;
+      if (w / h > W / H) h = w * H / W; else w = h * W / H; // keep the map's shape
+      if (w < W && h < H) { const cx = (x0 + x1) / 2; const cy = (y0 + y1) / 2; vb = [Math.min(Math.max(0, cx - w / 2), W - w), Math.min(Math.max(0, cy - h / 2), H - h), w, h]; s = s * (w / W); }
+    }
     let g = '';
     mp.boundaries.forEach((b) => b.rings.forEach((r) => { g += `<path d="${pathOf(r.outer, f)}${r.holes.map((hh) => pathOf(hh, f)).join('')}" fill="#bfe3c7" stroke="#2f8a46" stroke-width="${1.2 * s}" fill-rule="evenodd"/>`; }));
     mp.zones.forEach((z) => z.rings.forEach((r) => { g += `<path d="${pathOf(r.outer, f)}" fill="none" stroke="#2f8a46" stroke-dasharray="${4 * s} ${3 * s}" stroke-width="${0.8 * s}"><title>${esc(z.name)}</title></path>`; }));
@@ -532,11 +551,21 @@
     if (opts.labels !== false) mp.zones.forEach((z) => { const r = z.rings[0]; if (!r || !r.outer.length) return; let la = 0; let ln = 0; r.outer.forEach((p) => { la += p[0]; ln += p[1]; }); const [x, y] = f([la / r.outer.length, ln / r.outer.length]); g += `<text x="${x}" y="${y}" font-size="${12 * s}" text-anchor="middle" fill="#1f4d2b" opacity=".85">${esc(z.name)}</text>`; });
     mp.stations.forEach((st) => { const [x, y] = f(st.pos); g += `<rect x="${x - 7 * s}" y="${y - 7 * s}" width="${14 * s}" height="${14 * s}" rx="${3 * s}" fill="#1b1f1b"><title>Base station</title></rect><text x="${x}" y="${y + 4 * s}" font-size="${11 * s}" text-anchor="middle" fill="#ffd34d">⚡</text>`; });
     (opts.clusters || []).forEach((c, i) => { const [x, y] = f(c.center); const r = (8 + Math.sqrt(c.count) * 5) * s; const hl = clusterFocus === i; g += `<circle cx="${x}" cy="${y}" r="${r}" fill="rgba(230,126,34,${hl ? 0.75 : 0.45})" stroke="${hl ? '#1b1f1b' : '#d35400'}" stroke-width="${(hl ? 2.5 : 1.5) * s}" data-cluster="${c.idx}" style="cursor:pointer"><title>${esc(c.pattern)}</title></circle><text x="${x}" y="${y + 4 * s}" font-size="${11 * s}" text-anchor="middle" fill="#fff" font-weight="700" pointer-events="none">${c.count}</text>`; });
-    (opts.pins || []).forEach((pn) => { const [x, y] = f(pn.p); const r = (pn.hl ? 9 : 5.5) * s; g += `<circle cx="${x}" cy="${y}" r="${r}" fill="${pn.color}" stroke="${pn.hl ? '#1b1f1b' : '#fff'}" stroke-width="${(pn.hl ? 2.5 : 1.2) * s}" data-pin="${esc(pn.k)}" style="cursor:pointer"><title>${esc(pn.title)}</title></circle>`; });
+    // Pins: ones that overlap on screen merge into a numbered bubble (colour = worst status in it)
+    const groups = [];
+    (opts.pins || []).forEach((pn) => { const [x, y] = f(pn.p); const g0 = groups.find((q) => Math.hypot(q.x - x, q.y - y) < 14 * s); if (g0) { g0.items.push(pn); g0.x = (g0.x * (g0.items.length - 1) + x) / g0.items.length; g0.y = (g0.y * (g0.items.length - 1) + y) / g0.items.length; } else groups.push({ x, y, items: [pn] }); });
+    const RANK = (c) => ({ '#c0392b': 3, '#e67e22': 2, '#2f8a46': 1 }[c] || 0);
+    groups.sort((a, b) => a.items.some((i) => i.hl) - b.items.some((i) => i.hl)).forEach((q) => {
+      const hl = q.items.some((i) => i.hl); const col = q.items.map((i) => i.color).sort((a, b) => RANK(b) - RANK(a))[0]; const n = q.items.length;
+      const r = (n > 1 ? 11 + Math.min(10, Math.sqrt(n) * 3) : 9) * s * (hl ? 1.25 : 1);
+      const tip = q.items.slice(0, 8).map((i) => i.title).join('\n') + (n > 8 ? `\n+${n - 8} more` : '');
+      g += `<g data-pin="${esc((q.items.find((i) => i.hl) || q.items[0]).k)}" style="cursor:pointer">${hl ? `<circle cx="${x0r(q.x)}" cy="${x0r(q.y)}" r="${r + 7 * s}" fill="none" stroke="#1b1f1b" stroke-width="${2 * s}" stroke-dasharray="${4 * s} ${3 * s}"/>` : ''}<circle cx="${x0r(q.x)}" cy="${x0r(q.y)}" r="${r}" fill="${col}" stroke="#fff" stroke-width="${2.5 * s}"><title>${esc(tip)}</title></circle>${n > 1 ? `<text x="${x0r(q.x)}" y="${x0r(q.y + 4.5 * s)}" font-size="${13 * s}" text-anchor="middle" fill="#fff" font-weight="800" pointer-events="none">${n}</text>` : ''}</g>`;
+    });
     const colors = { mowing: '#2f8a46', home: '#3b7dd8', returning: '#7a5cc7', error: '#c0392b', offline: '#9aa39a' };
     fleet.mowers.filter((m) => m.map === mp.key && m.gps && (!opts.only || m.uuid === opts.only)).forEach((m) => { const [x, y] = f(m.gps); g += `<g data-mower="${esc(m.uuid)}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="${7 * s}" fill="${colors[C.statusKind(m)]}" stroke="#fff" stroke-width="${2 * s}"><title>${esc(m.name)} — ${esc(C.statusText(m))}</title></circle><text x="${x + 10 * s}" y="${y + 4 * s}" font-size="${12 * s}" font-weight="700" fill="#1b1f1b" stroke="#fff" stroke-width="${3 * s}" paint-order="stroke">${esc(m.name)}</text></g>`; });
-    return `<div class="svgwrap"><svg viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" xmlns="http://www.w3.org/2000/svg">${g}</svg></div>`;
+    return `<div class="svgwrap"><svg viewBox="${vb.map((v) => v.toFixed(1)).join(' ')}" xmlns="http://www.w3.org/2000/svg">${g}</svg></div>`;
   }
+  const x0r = (v) => Math.round(v * 10) / 10;
   function renderMap() {
     const maps = mapsInScope();
     if (!maps.length) return '<div class="muted">No active maps.</div>';
@@ -568,11 +597,11 @@
     h += now.length ? `<div class="card" style="padding:4px 14px">${now.map(mowerRow).join('')}</div>` : '<div class="card muted">No mowers in error.</div>';
     const quiet = ms.filter((m) => !m.online && m.lastSeen && Date.now() - new Date(m.lastSeen) > 2 * DAY);
     if (quiet.length) h += `<details class="card"><summary><b>Not reporting for 2+ days (${quiet.length})</b> <span class="muted">offline, out of signal, or stored for winter</span></summary><div style="margin-top:8px">${quiet.sort((a, b) => new Date(a.lastSeen) - new Date(b.lastSeen)).map(mowerRow).join('')}</div></details>`;
+    h += renderTracker(hist);
     h += `<div class="row"><h2 style="flex:1">Stuck spots</h2><button class="btn ghost sm" id="kml">Download KML</button><label class="muted"><input type="checkbox" id="issuesAll" ${issuesAll ? 'checked' : ''}> include all errors (rain, battery…)</label></div>`;
     h += `<div class="muted" style="margin-bottom:8px">Fleet+ records each error with where it happened${first ? `, since ${first.toLocaleDateString()}` : ''} · ${hist.length} events. Errors within ~6 m on the same map are grouped. When you fix a spot (no-go area, trimmed lip, moved boundary), mark it fixed and Fleet+ tells you if it comes back.</div>`;
     if (!clusters.length) h += '<div class="card muted">No stuck spots yet.</div>';
     else h += `<div class="card" style="padding:6px 14px"><table class="resp"><thead><tr><th>#</th><th>Pattern</th><th>Where</th><th>Mowers</th><th>Last</th><th>Fix</th><th></th></tr></thead><tbody>${clusters.slice(0, 40).map((c, i) => { const fx = spotFixFor(c.map, c.center); const since = fx ? c.events.filter((e) => new Date(e.t) > new Date(fx.at)).length : 0; return `<tr><td data-l="#">${i + 1}</td><td data-l="Pattern"><b>${esc(c.pattern)}</b></td><td data-l="Where">${esc(c.where)}${c.mapName ? `<div class="muted">${esc(c.mapName)}</div>` : ''}</td><td data-l="Mowers">${c.mowers.map(([n, k]) => `${esc(n)} ×${k}`).join(', ')}</td><td data-l="Last">${ago(c.last)}</td><td data-l="Fix">${fx ? `<span class="pill ${since ? 'bad' : 'ok'}">fixed ${esc(new Date(fx.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))}</span> <span class="muted">${since ? `${since}× since: came back` : 'none since'}</span>${fx.note ? `<div class="muted">${esc(fx.note)}</div>` : ''}` : (trk.fixOpen === c.idx ? `<div class="trkform"><input id="fixNote" placeholder="What did you do? (added no-go, trimmed lip…)"><button class="btn sm" data-fixsave="${c.idx}">Save</button></div>` : `<button class="btn ghost sm" data-fixspot="${c.idx}">Mark fixed…</button>`)}</td><td>${c.map && fleet.maps[c.map] ? `<button class="btn ghost sm" data-gocluster="${c.idx}">Map</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
-    h += renderTracker(hist);
     return h;
   }
 
@@ -599,7 +628,7 @@
     const mapKey = trk.map || (trk.sel && (list.find((e) => e.k === trk.sel) || {}).m) || mapsUsed[0];
     const mp = mapKey && fleet.maps[mapKey];
     const opt = (v, cur, label) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(label)}</option>`;
-    let h = `<div class="row" style="margin-top:18px"><h2 style="flex:1;margin:0">📋 Stuck tracker</h2><button class="btn ghost sm" id="trkCsv">Download CSV</button></div>
+    let h = `<div class="row" style="margin-top:4px"><h2 style="flex:1;margin:0">📋 Stuck tracker</h2><button class="btn ghost sm" id="trkCsv">Download CSV</button></div>
       <div class="muted" style="margin:4px 0 8px">Every ${issuesAll ? 'error' : 'stuck event'} with where it happened. <b>Open</b> = the mower is still stuck · <b>cleared</b> = it moved on · <b>fixed</b> = you logged a fix. Log the cause so patterns show up.</div>
       <div class="row trkf"><select id="trkMap">${opt('', trk.map, 'All maps')}${mapsUsed.map((k) => opt(k, trk.map, fleet.maps[k].name)).join('')}</select>
         <select id="trkMower">${opt('', trk.mower, 'All mowers')}${mowersUsed.map(([u, n]) => opt(u, trk.mower, n)).join('')}</select>
@@ -607,7 +636,13 @@
         <span class="chips" style="margin:0">${['all', 'open', 'cleared', 'fixed'].map((k) => `<button class="chip ${trk.status === k ? 'sel' : ''}" data-trkst="${k}">${k === 'all' ? 'All ' + list.length : k + ' ' + (trk.status === 'all' || trk.status === k ? counts[k] : '')}</button>`).join('')}</span></div>`;
     if (!list.length) return h + '<div class="card muted">Nothing in this view.</div>';
     const pins = mp ? list.filter((e) => e.m === mapKey && e.p).map((e) => ({ k: e.k, p: e.p, color: ST_COLOR[e.st], hl: e.k === trk.sel, title: `${new Date(e.t).toLocaleString()} · ${e.n} · ${C.ERROR_HINT[e.c] || 'error ' + e.c}` })) : [];
-    h += `<div class="trkgrid"><div class="card" style="padding:8px">${mp ? `<div class="row" style="margin-bottom:4px"><b>${esc(mp.name)}</b><span class="muted">${pins.length} pins · <span style="color:${ST_COLOR.open}">●</span> open <span style="color:${ST_COLOR.cleared}">●</span> cleared <span style="color:${ST_COLOR.fixed}">●</span> fixed</span></div>${svgMap(mp, { width: 520, labels: true, pins })}${!trk.map && mapsUsed.length > 1 ? '<div class="muted">Pick a map above to see its pins.</div>' : ''}` : '<div class="muted">No map for these events.</div>'}</div>
+    const byMapCount = {}; list.forEach((e) => { if (e.m && fleet.maps[e.m] && e.p) byMapCount[e.m] = (byMapCount[e.m] || 0) + 1; });
+    const mapTabs = Object.keys(byMapCount).length > 1 ? `<div class="chips" style="margin:0 0 8px">${Object.entries(byMapCount).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<button class="chip ${k === mapKey ? 'sel' : ''}" data-trkmap="${esc(k)}">${esc(fleet.maps[k].name)} · ${n}</button>`).join('')}</div>` : '';
+    const counts2 = { open: 0, cleared: 0, fixed: 0 }; pins.forEach((pn) => { counts2[{ '#c0392b': 'open', '#e67e22': 'cleared', '#2f8a46': 'fixed' }[pn.color]]++; });
+    h += `<div class="trkgrid"><div class="card trkmap">${mp ? `<div class="row" style="margin-bottom:6px;align-items:baseline"><b style="font-size:17px">📍 Where it happened</b><span class="muted">${esc(mp.name)} · ${pins.length} event${pins.length === 1 ? '' : 's'}</span><span style="flex:1"></span><button class="btn ghost sm" id="trkZoom">${trk.whole ? '🔍 Zoom to events' : '🗺 Whole map'}</button></div>
+        ${mapTabs}
+        ${svgMap(mp, { width: 640, labels: true, pins, zoomTo: trk.whole ? null : pins.map((pn) => pn.p), minZoom: 0.3 })}
+        <div class="trklegend"><span><i style="background:${ST_COLOR.open}"></i>open ${counts2.open}</span><span><i style="background:${ST_COLOR.cleared}"></i>cleared ${counts2.cleared}</span><span><i style="background:${ST_COLOR.fixed}"></i>fixed ${counts2.fixed}</span><span class="muted">Numbers = events on the same spot. Tap a pin to see it in the list.</span></div>` : '<div class="muted">No map for these events.</div>'}</div>
       <div class="card trklist" style="padding:0">${list.slice(0, 150).map((e) => { const m2 = e.m && fleet.maps[e.m]; const lg = (S.issueLog || {})[e.k] || {}; const where = (m2 && e.p && C.placeName(m2, e.p)) || 'no position';
         return `<div class="trk ${e.k === trk.sel ? 'sel' : ''}" data-trk="${esc(e.k)}"><div class="row" style="gap:6px">${ST_PILL[e.st]}<b>${esc(e.n)}</b><span class="muted" style="margin-left:auto">${esc(new Date(e.t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</span></div>
           <div>${esc(C.ERROR_HINT[e.c] || 'error ' + e.c)} · <b>${esc(where)}</b>${m2 && !trk.map ? ` <span class="muted">${esc(m2.name)}</span>` : ''}</div>
@@ -969,7 +1004,7 @@
   function renderSettings() {
     const sw = (k, label, hint) => `<label class="sw"><input type="checkbox" data-feat="${k}" ${feat(k) ? 'checked' : ''} style="margin-top:3px"><span><b>${label}</b><div class="muted">${hint}</div></span></label>`;
     return `<div class="card"><b style="font-size:15px">🧰 Fleet+ ${VERSION}</b> <span class="muted">· ${hasChrome ? 'Chrome extension' : 'phone / bookmark edition'}</span>
-      <div class="row" style="margin-top:10px"><button class="btn ghost sm" data-tool="new">✨ What's new</button><button class="btn ghost sm" data-tool="health">🩺 Health check</button><button class="btn ghost sm" data-tool="backup">💾 Back up / restore</button><button class="btn ghost sm" data-nav="zones">🏷 Zone names</button><button class="btn ghost sm" data-tool="bug">🐞 Report a problem</button><button class="btn ghost sm" data-tool="idea">💡 Suggest an idea</button><button class="btn ghost sm" data-tool="defaults">↺ All switches to default</button></div>
+      <div class="row" style="margin-top:10px"><button class="btn ghost sm" data-tool="tour">🧭 Take the tour</button><button class="btn ghost sm" data-tool="new">✨ What's new</button><button class="btn ghost sm" data-tool="health">🩺 Health check</button><button class="btn ghost sm" data-tool="backup">💾 Back up / restore</button><button class="btn ghost sm" data-nav="zones">🏷 Zone names</button><button class="btn ghost sm" data-tool="bug">🐞 Report a problem</button><button class="btn ghost sm" data-tool="idea">💡 Suggest an idea</button><button class="btn ghost sm" data-tool="defaults">↺ All switches to default</button></div>
       <div class="muted" style="margin-top:8px">Beta: thanks for testing! Reports open a short form on GitHub (free account). Your name, customers and locations are left out.</div></div>
       <div class="card"><b style="font-size:15px">Features</b>
       ${sw('weather', '🌤 Weather & suggestions', 'Forecast on Overview with one-tap park suggestions for frost and heavy rain (Open-Meteo).')}
@@ -1041,10 +1076,60 @@
 
   // ---------- kit tools: ✨ What's new · 🩺 Health check · 💾 Back up / restore ----------
   function maybeWhatsNew() {
-    if (S.seenVersion === VERSION || modal) return;
+    if (modal || tour) return;
+    if (!S.tourDone) { S.seenVersion = VERSION; persist(); startTour(); return; } // first run: the tour instead of release notes
+    if (S.seenVersion === VERSION) return;
     S.seenVersion = VERSION; persist();
     openWhatsNew();
   }
+
+  // ---------- 🧭 Tour: a click-through of the real screens (desktop and phone) ----------
+  let tour = null;
+  const TOUR = [
+    { view: 'overview', title: 'Fleet+ in about a minute', text: 'A quick walk through the screens, about ten stops. Tap <b>Next</b>, or <b>Skip</b> any time. You can replay it from ⚙ Settings.' },
+    { view: 'zones', target: ['#walkGo', '.walk', '.main .card'], title: '① First: name your zones', text: 'Do this first. Each zone lights up on the map, and you say what it is: “rough on 5 by the bridge”. It becomes <b>05 Rough</b>, so later you can just say <i>“go mow #5 rough”</i>. About 10 seconds a zone, and Kress keeps its own names.', cta: ['▶ Start naming now', () => { const zl = zoneList(); walkSet(walkStart(zl), zl); }] },
+    { view: 'overview', target: ['.main .card', '.main'], title: 'Overview: the whole fleet', text: 'Every mower on every map: what it’s doing, battery, errors, blades due, and today’s weather warnings. Tap a mower for its details, notes and service log.' },
+    { view: 'orders', target: ['#cmd'], title: 'Scheduler: just say it', text: 'Type what you want in plain English: <i>“park all mowers 3-6am tonight for irrigation”</i>, <i>“skip mowing tomorrow for aerification”</i>, <i>“go mow #5 rough”</i>. The plan appears as you type, and nothing is sent until you confirm.' },
+    { view: 'orders', target: ['#micCmd'], title: '🎤 Or talk to it', text: 'Tap the mic and speak, like you’d tell the crew. On iPhone, the keyboard’s dictation key works too.' },
+    { view: 'orders', target: ['#irrBox'], title: '💧 Irrigation lockout', text: 'Pick the hours, the nights, and the whole course, a nine or certain holes. On a hole lockout, mowers keep mowing everywhere else.' },
+    { view: 'orders', target: ['#cmd'], title: '⏸ Parks that start now', text: '<i>“Park Range 1 for 2 hours”</i> uses the mowers’ <b>own pause</b>. They restart by themselves, so nothing has to be put back.' },
+    { view: 'map', target: ['.main svg', '.main'], title: 'Map', text: 'All your maps with mowers, base stations, no-go areas and zone names. Stuck spots show as red circles.' },
+    { view: 'issues', target: ['.trkmap', '#trkMap', '.main h2'], title: 'Issues & stuck tracker', text: 'Every stuck event, pinned where it happened. Log the cause, mark a spot fixed, and Fleet+ tells you if it comes back. It fills up from the day you install.' },
+    { view: 'schedule', target: ['.main .card', '.main'], title: 'Week', text: 'Every mower’s week on one screen, with your orders on top: parks in amber, mows in blue.' },
+    { view: 'care', target: ['[data-svcopen]', '.main .card', '.main'], title: 'Maintenance log', text: 'Blade hours left, last blade change, and a service log for each mower (blades, wheels, repairs) with a CSV.' },
+    { view: 'settings', target: ['[data-tool="health"]', '.main .card'], title: 'Settings & help', text: '🩺 <b>Health check</b> if something looks off · 💾 back up / restore · 🐞 report a problem · 🧭 replay this tour. That’s it. Start by naming your zones!', cta: ['🏷 Name zones now', () => { const zl = zoneList(); walkSet(walkStart(zl), zl); view = 'zones'; }] },
+  ];
+  function startTour() { tour = { i: 0 }; tourGo(); }
+  function endTour() { tour = null; S.tourDone = true; persist(); const h = $('#tourHost'); if (h) h.innerHTML = ''; render(); }
+  function tourGo() { const st = TOUR[tour.i]; if (st.view && view !== st.view) { view = st.view; drawer = null; } modal = null; render(); }
+  function renderTour() {
+    const host = $('#tourHost'); if (!host) return;
+    if (!tour) { host.innerHTML = ''; return; }
+    const st = TOUR[tour.i]; let el = null;
+    for (const sel of st.target || []) { const c = [...root.querySelectorAll(sel)].find((x) => x.getClientRects().length && x.offsetParent !== null); if (c) { el = c; break; } }
+    if (el) el.scrollIntoView({ block: 'center' });
+    const r = el ? el.getBoundingClientRect() : null; const vw = window.innerWidth; const vh = window.innerHeight; const pad = 6;
+    let spot = '<div class="tdim" style="left:0;top:0;width:100vw;height:100vh"></div>';
+    if (r) {
+      const L = Math.max(4, r.left - pad); const T = Math.max(4, r.top - pad); const W = Math.min(vw - 8, r.width + pad * 2); const H = Math.min(vh - 8, r.height + pad * 2);
+      spot = `<div class="tdim" style="left:0;top:0;width:100vw;height:${T}px"></div><div class="tdim" style="left:0;top:${T + H}px;width:100vw;height:${Math.max(0, vh - T - H)}px"></div><div class="tdim" style="left:0;top:${T}px;width:${L}px;height:${H}px"></div><div class="tdim" style="left:${L + W}px;top:${T}px;width:${Math.max(0, vw - L - W)}px;height:${H}px"></div><div class="tspot" style="left:${L}px;top:${T}px;width:${W}px;height:${H}px"></div>`;
+    }
+    const w = Math.min(360, vw - 24);
+    let left = r ? Math.min(Math.max(12, r.left), vw - w - 12) : (vw - w) / 2;
+    let top; const below = r && r.bottom + 12 + 190 < vh; const above = r && r.top - 12 - 190 > 0;
+    if (!r) top = Math.max(20, vh / 2 - 120); else if (below) top = r.bottom + 12; else if (above) top = r.top - 12 - 190; else { top = vh - 230; left = (vw - w) / 2; }
+    if (isPhone()) { left = 12; }
+    host.innerHTML = `${spot}<div class="tcard" role="dialog" aria-label="Tour" style="left:${left}px;top:${Math.max(12, top)}px;width:${w}px">
+      <div class="row" style="justify-content:space-between"><b style="font-size:16px">${st.title}</b><span class="muted">${tour.i + 1} / ${TOUR.length}</span></div>
+      <div style="margin:6px 0 10px">${st.text}</div>
+      <div class="row">${st.cta ? `<button class="btn sm" id="tCta">${esc(st.cta[0])}</button>` : ''}<span style="flex:1"></span><button class="btn ghost sm" id="tSkip">${tour.i === TOUR.length - 1 ? 'Close' : 'Skip'}</button>${tour.i ? '<button class="btn ghost sm" id="tBack">Back</button>' : ''}${tour.i < TOUR.length - 1 ? '<button class="btn sm" id="tNext">Next</button>' : '<button class="btn sm" id="tNext">Done</button>'}</div></div>`;
+    const b = (id, fn) => { const x = host.querySelector(id); if (x) x.onclick = fn; };
+    b('#tNext', () => { if (tour.i >= TOUR.length - 1) return endTour(); tour.i++; tourGo(); });
+    b('#tBack', () => { tour.i = Math.max(0, tour.i - 1); tourGo(); });
+    b('#tSkip', endTour);
+    b('#tCta', () => { const fn = st.cta[1]; tour = null; S.tourDone = true; persist(); host.innerHTML = ''; fn(); if (view !== 'zones') view = 'zones'; render(); });
+  }
+  window.addEventListener('resize', () => { if (tour) renderTour(); });
   function openWhatsNew() {
     const vers = Object.keys(C.WHATS_NEW || {});
     modal = { title: `✨ What's new in Fleet+ ${VERSION}`, html: vers.slice(0, 2).map((v, i) => `${i ? `<h4 style="margin:14px 0 4px">${esc(v)}</h4>` : ''}<ul>${C.WHATS_NEW[v].map((x) => `<li>${x}</li>`).join('')}</ul>`).join('') + '<div class="muted">Reopen this any time from ⚙ Settings.</div>' };
@@ -1124,7 +1209,19 @@
     const el = $('#stack'); if (!el) return;
     const fab = $('#fab');
     const errs = fleet ? allMowers().filter((m) => m.errorCode) : [];
-    fab.innerHTML = 'Fleet+' + (errs.length ? `<span class="ct">${errs.length}</span>` : '');
+    // Floating chips on Kress pages: quick ways into Fleet+, not just one button
+    const parks = fleet ? activeParks().length : 0;
+    const chip = (go, icon, label, cls = '', title = '', n = 0) => `<button class="fchip ${cls}" data-fgo="${go}" title="${esc(title || label)}" aria-label="${esc(title || label)}">${icon}<span class="lbl">${label ? ' ' + label : ''}</span>${n ? ` <b class="n">${n}</b>` : ''}</button>`;
+    fab.innerHTML = S.fabMini
+      ? `${chip('max', '⋯', '', 'min', 'Show Fleet+ shortcuts')}<button class="fchip primary" data-fgo="overview">Fleet+${errs.length ? `<span class="ct">${errs.length}</span>` : ''}</button>`
+      : [chip('min', '–', '', 'min', 'Fewer buttons'),
+        chip('schedule', '▦', 'Week'),
+        chip('map', '🗺', 'Map'),
+        chip('issues', errs.length ? '⚠' : '✓', 'Issues', errs.length ? 'bad' : '', errs.length ? `${errs.length} mower(s) need attention` : 'Issues & stuck tracker', errs.length),
+        chip('orders', '📋', parks ? 'Orders' : 'Scheduler', '', parks ? `${parks} order(s) running` : 'Scheduler', parks),
+        chip('say', '🎤', 'Tell the fleet', '', 'Speak an order'),
+        '<button class="fchip primary" data-fgo="overview">Fleet+</button>'].join('');
+    const st0 = $('#stack'); if (st0) st0.style.bottom = (fab.offsetHeight || 44) + 26 + 'px';
     if (!fleet || !feat('stack') || app.classList.contains('open')) { el.innerHTML = ''; return; }
     const cards = [];
     errs.forEach((m) => { const mp = m.map && fleet.maps[m.map]; cards.push({ key: `e|${m.uuid}|${m.errorCode}|${m.lastSeen}`, cls: '', mower: m.uuid, title: `${m.name}: ${C.ERROR_HINT[m.errorCode] || 'error ' + m.errorCode}`, sub: [mp && m.gps ? C.placeName(mp, m.gps) : null, ago(m.lastSeen)].filter(Boolean).join(' · ') }); });
@@ -1145,7 +1242,7 @@
       ${hasChrome ? `<label class="row" style="margin-top:8px"><input type="checkbox" id="alerts" ${S.alerts !== false ? 'checked' : ''}> Desktop alert when a mower gets stuck or errors (checks every 10 min while Chrome is open; first allow alerts in the Fleet+ toolbar pop-up)</label>` : ''}</div>`;
   }
   function renderMore() {
-    return `<div class="card" style="padding:4px 0">${[['schedule', '▦ Week', 'Every mower’s week, with park and mow orders'], ['zones', '🏷 Zone names', 'Name zones so you can say “go mow #5 rough”'], ['care', '⚙ Maintenance', 'Blades, charge cycles, firmware'], ['log', '☰ Log', 'Schedule changes and all orders'], ['settings', '⚙ Settings', 'Switches, ✨ what’s new, 🩺 health check, 💾 backup']].map(([k, a, b]) => `<div class="mrow" style="grid-template-columns:1fr" data-nav="${k}"><div><b>${a}</b><div class="muted">${b}</div></div></div>`).join('')}</div>
+    return `<div class="card" style="padding:4px 0"><div class="mrow" style="grid-template-columns:1fr" data-tool="tour"><div><b>🧭 Take the tour</b><div class="muted">A one-minute walk through every screen</div></div></div></div><div class="card" style="padding:4px 0">${[['zones', '🏷 Zone names', 'Start here: name zones so you can say “go mow #5 rough”'], ['schedule', '▦ Week', 'Every mower’s week, with park and mow orders'], ['care', '⚙ Maintenance', 'Blades, charge cycles, firmware'], ['log', '☰ Log', 'Schedule changes and all orders'], ['settings', '⚙ Settings', 'Switches, ✨ what’s new, 🩺 health check, 💾 backup']].map(([k, a, b]) => `<div class="mrow" style="grid-template-columns:1fr" data-nav="${k}"><div><b>${a}</b><div class="muted">${b}</div></div></div>`).join('')}</div>
       ${fleet.mode === 'dealer' ? '<div class="card" style="padding:4px 0"><div class="mrow" style="grid-template-columns:1fr" data-nav="customers"><div><b>☷ Customers</b><div class="muted">Health of every customer fleet</div></div></div></div>' : ''}`;
   }
 
@@ -1161,6 +1258,7 @@
     bind();
     if (scrollToDraft) { scrollToDraft = false; const d = $('#draftCard'); if (d) d.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
     renderStack();
+    if (tour) requestAnimationFrame(renderTour);
   }
   function copy(text) { (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Copied'), () => prompt('Copy this:', text)); }
   function toast(msg) { const t = document.createElement('div'); t.textContent = msg; t.style.cssText = 'position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#1b1f1b;color:#fff;padding:8px 14px;border-radius:8px;font-size:14px;z-index:2147483647'; root.appendChild(t); setTimeout(() => t.remove(), 1600); }
@@ -1230,7 +1328,7 @@
     on('[data-cust]', 'click', (el) => { S.scopeOwner = el.dataset.cust; mapFocus = ''; persist(); go('overview'); });
     on('#alerts', 'change', (el) => { S.alerts = el.checked; persist(); });
     on('[data-feat]', 'change', (el) => { S.features = Object.assign({}, S.features, { [el.dataset.feat]: el.checked }); persist(); if (el.dataset.feat === 'weather' && el.checked) loadWeather(true); render(); });
-    on('[data-tool]', 'click', (el) => ({ bug: reportBug, idea: () => window.open('https://github.com/slipnsliders/fleet-plus/issues/new?template=idea.md&labels=idea', '_blank'), new: openWhatsNew, health: openHealth, backup: openBackup, defaults: () => { if (!confirm('Put every switch back to how Fleet+ ships?')) return; S.features = {}; S.autoOpen = true; S.alerts = true; S.stackFolded = false; S.hiddenCards = {}; persist(); render(); } })[el.dataset.tool]());
+    on('[data-tool]', 'click', (el) => ({ bug: reportBug, idea: () => window.open('https://github.com/slipnsliders/fleet-plus/issues/new?template=idea.md&labels=idea', '_blank'), new: openWhatsNew, tour: startTour, health: openHealth, backup: openBackup, defaults: () => { if (!confirm('Put every switch back to how Fleet+ ships?')) return; S.features = {}; S.autoOpen = true; S.alerts = true; S.stackFolded = false; S.hiddenCards = {}; persist(); render(); } })[el.dataset.tool]());
     on('#closeModal', 'click', () => { modal = null; render(); });
     on('#modalBg', 'click', (el, e) => { if (e.target === el) { modal = null; render(); } });
     on('#copyHealth', 'click', () => copy(modal.report));
@@ -1258,6 +1356,8 @@
     on('#svcCsv', 'click', () => downloadText(`fleetplus-service-log-${new Date().toISOString().slice(0, 10)}.csv`, serviceCsv()));
     on('[data-svcform] input,[data-svcform] select', 'click', (el, e) => e.stopPropagation());
     on('#trkMap', 'change', (el) => { trk.map = el.value; trk.sel = null; render(); });
+    on('[data-trkmap]', 'click', (el) => { trk.map = el.dataset.trkmap; trk.sel = null; render(); });
+    on('#trkZoom', 'click', () => { trk.whole = !trk.whole; render(); });
     on('#trkMower', 'change', (el) => { trk.mower = el.value; render(); });
     on('#trkDays', 'change', (el) => { trk.days = Number(el.value); render(); });
     on('[data-trkst]', 'click', (el) => { trk.status = el.dataset.trkst; render(); });

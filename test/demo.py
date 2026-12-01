@@ -138,7 +138,7 @@ SERVICE = {
   "B12": [{"id": "s4", "type": "Firmware update", "at": dago(11), "hrs": None, "note": "Updated from Kress app", "by": "Benton Hodges", "n": "Hole 12"},
           {"id": "s5", "type": "Blade change", "at": dago(30), "hrs": 845.0, "note": "", "by": "Eugene", "n": "Hole 12"}],
 }
-STORE = {"history": hist, "orders": ORDERS, "spotFixes": SPOTFIXES, "issueLog": ISSUELOG, "service": SERVICE, "seenVersion": "0.10.0", "author": "Benton Hodges", "templates": ["Park all mowers 3-6am tonight for irrigation", "Park the Event Lawn Saturday 7am-6pm for an event"],
+STORE = {"history": hist, "orders": ORDERS, "spotFixes": SPOTFIXES, "issueLog": ISSUELOG, "service": SERVICE, "seenVersion": "0.11.0", "tourDone": True, "author": "Benton Hodges", "templates": ["Park all mowers 3-6am tonight for irrigation", "Park the Event Lawn Saturday 7am-6pm for an event"],
          "notes": {"F7": [{"id": "n1", "text": "Greenside bunker lip on 7: lifts mowers most early mornings. Asked crew to add a no-go buffer.", "at": iso(NOW - datetime.timedelta(days=2)), "by": "Benton Hodges", "pin": True},
                          {"id": "n2", "text": "Front right wheel scuffed, check Friday.", "at": iso(NOW - datetime.timedelta(days=1)), "by": "Eugene"}]}}
 
@@ -286,6 +286,21 @@ async def main():
         await ph.screenshot(path=f'{out}/14-phone-scheduler.png')
         print('phone voice →', await js(ph, "return R.querySelector('#cmd').value"))
         await nav(ph, 'more'); await nav(ph, 'schedule'); await ph.screenshot(path=f'{out}/15-phone-schedule.png')
+        # click-through tour, desktop and phone
+        TOUR_SHOTS = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11]
+        for page, tag in [(pg, 'desktop'), (ph, 'phone')]:
+            await js(page, "R.querySelector('#closeModal') && R.querySelector('#closeModal').click()")
+            await nav(page, 'settings')
+            await js(page, "R.querySelector('[data-tool=tour]').click()"); await page.wait_for_timeout(500)
+            n = await js(page, "return +R.querySelector('.tcard .muted').innerText.split('/')[1]")
+            for i in range(n):
+                if i in TOUR_SHOTS: await page.screenshot(path=f'{out}/tour-{tag}-{i:02d}.png')
+                title = await js(page, "return R.querySelector('.tcard b').innerText")
+                spot = await js(page, "return !!R.querySelector('.tspot')")
+                print(f'tour {tag} {i}: {title} · spotlight={spot}')
+                if i < n - 1: await js(page, "R.querySelector('#tNext').click()"); await page.wait_for_timeout(450)
+            await js(page, "R.querySelector('#tNext').click()"); await page.wait_for_timeout(200)
+            assert not await js(page, "return !!R.querySelector('.tcard')"), 'tour closes'
         await b.close()
     print('done')
 asyncio.run(main())

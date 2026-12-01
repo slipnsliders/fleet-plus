@@ -57,7 +57,7 @@ async def main():
       else: await r.fulfill(body='<html><head><meta name="csrf-token" content="t"></head><body></body></html>',content_type='text/html')
     await pg.route('**/*',route)
     await pg.goto('https://fleet.kress.com/home')
-    await pg.evaluate("v=>localStorage.setItem('fleetplus.v2',JSON.stringify({autoOpen:true,seenVersion:v}))", re.search(r"VERSION = '([\d.]+)'",core).group(1))
+    await pg.evaluate("v=>localStorage.setItem('fleetplus.v2',JSON.stringify({autoOpen:true,tourDone:true,seenVersion:v}))", re.search(r"VERSION = '([\d.]+)'",core).group(1))
     await pg.evaluate('window.__fleetPlusOpenOnLoad=true'); await pg.add_script_tag(content=core); await pg.add_script_tag(content=ui)
     await pg.wait_for_timeout(1500)
     R="document.querySelector('#fleetplus-host').shadowRoot"

@@ -59,7 +59,7 @@ async def main():
         else: await r.fulfill(body='<html><body style="background:#cfe8f3"></body></html>',content_type='text/html')
       await pg.route('**/*',route)
       await pg.goto('https://fleet.kress.com/home')
-      await pg.evaluate("h=>localStorage.setItem('fleetplus.v2',JSON.stringify({history:h,autoOpen:true}))", hist)
+      await pg.evaluate("h=>localStorage.setItem('fleetplus.v2',JSON.stringify({history:h,autoOpen:true,tourDone:true}))", hist)
       await pg.evaluate('window.__fleetPlusOpenOnLoad=true'); await pg.add_script_tag(content=core); await pg.add_script_tag(content=ui)
       await pg.wait_for_timeout(1200)
       R="document.querySelector('#fleetplus-host').shadowRoot"
