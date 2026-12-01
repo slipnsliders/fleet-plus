@@ -332,3 +332,38 @@ console.log('midnight ok');
   assert.ok(!o.targets.zoneRefs); assert.ok(o.targets.all);
   console.log('reasons + numeric zones ok');
 })();
+
+// ---- describeZone: plain description → Fleet+ name + nicknames
+(() => {
+  const d = C.describeZone;
+  assert.deepEqual([d('rough on 5 by the bridge up to green').name, d('rough on 5 by the bridge up to green').aliases], ['05 Rough', ['bridge']]);
+  assert.equal(d('number seven approach left').name, '07 Approach L');
+  assert.equal(d('5 by the green surround').name, '05 Surround');
+  assert.equal(d('hole 3 tee box').name, '03 Tee');
+  assert.deepEqual([d('event lawn by the clubhouse').name, d('event lawn by the clubhouse').aliases], ['Event Lawn', ['clubhouse']]);
+  assert.equal(d('left rough on 14 near the cart path').name, '14 Rough L');
+  console.log('describeZone ok');
+})();
+
+// ---- compass sides pick zones by center; single zone keeps whole zone with a note
+(() => {
+  const P = C.parseZoneName; const now = new Date(2026, 10, 30, 21, 0);
+  const zl = [['05 Rough L', [43.01, -111.1]], ['05 Rough R', [43.0, -111.1]], ['07 Rough', [43.02, -111.2]]].map(([n, c], i) => ({ map: 'F', id: i, name: n, conv: P(n), aliases: [], c }));
+  let o = C.parseOrder('mow north side of 5 rough', now, { names: [], zoneList: zl });
+  assert.deepEqual(o.targets.zoneRefs.map((r) => r.name), ['05 Rough L']); assert.ok(o.targets.zoneLabel.includes('north side'));
+  o = C.parseOrder('mow south side of 5 rough', now, { names: [], zoneList: zl });
+  assert.deepEqual(o.targets.zoneRefs.map((r) => r.name), ['05 Rough R']);
+  o = C.parseOrder('mow north side of 7 rough', now, { names: [], zoneList: zl });
+  assert.deepEqual(o.targets.zoneRefs.map((r) => r.name), ['07 Rough']); assert.ok(o.notes.some((n) => /one zone/.test(n)));
+  assert.equal(P('05 Rough N').part, 'N');
+  console.log('compass sides ok');
+})();
+
+// ---- unscheduled zone goes to the mower already on that hole
+(() => {
+  const mk = 'F'; const mower = (uuid, name, zoneIds) => ({ uuid, name, model: 'KR236S', map: mk, owner: 1, zones: [{ id: 1, name: '05 Rough' }, { id: 2, name: '07 Rough' }, { id: 5, name: '05 Rough L' }], slots: [{ day: 1, startMin: 0, durMin: 60, zones: zoneIds, enabled: true }] });
+  const ms = [mower('a', 'Hole 5', [1]), mower('b', 'Hole 7', [2])];
+  const o = { targets: { names: [], models: [], zoneRefs: [{ map: mk, id: 5, name: '05 Rough L' }] } };
+  assert.deepEqual(C.mowersForMow(o, ms).map((r) => r.mower.name), ['Hole 5']);
+  console.log('same-hole mower ok');
+})();

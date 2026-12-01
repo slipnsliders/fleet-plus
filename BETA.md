@@ -16,6 +16,9 @@ Follow **Install** on the project page: https://github.com/slipnsliders/fleet-pl
 4. **Scheduler (safe test):** type *“Park all mowers 3-6am tonight for irrigation”* (the plan appears as you type). Check **What this blocks** matches your schedule. You can **untick “Send to mowers”** to save it as a plan only.
    - **Zone names:** open ⚙ Settings → 🏷 Zone names. Try the phrase tester with one of your holes (“5 rough”). If nothing matches, see the [naming guide](ZONES.md); renaming happens in Kress → Edit maps.
    - **Voice:** tap 🎤 and say *“go mow number five rough”* (use one of your own holes). Check that the words and the plan match. On iPhone, use the keyboard's dictation key if there's no 🎤 button. Then **Discard**.
+   - **Name zones:** ⚙ Settings → 🏷 Zone names → ▶ Start naming. Do 3–4 zones by voice or typing. Then try *“mow the north side of …”* on a hole with two zones and check the orange zones on the map.
+   - **Stuck tracker:** Issues → 📋 Stuck tracker. Pick a map, click an event to see its pin, log a cause. On a stuck spot you've already dealt with, press **Mark fixed…**.
+   - **Maintenance log:** Maintenance → **+ Log** on a mower (e.g. your last blade change, with the date it happened). Check it shows in the mower panel and in the CSV.
    - **Irrigation lockout:** in the 💧 panel, pick tonight, your usual hours and one hole, press **Preview lockout**, check it only lists that hole's zones, then **Discard**.
 5. **Orders (real test, when you're ready):** pick a mower that isn't critical, park it for an hour, check the change in Kress, then **Cancel & restore** and check Kress again.
 6. **Maintenance:** do blade hours left match Kress's Maintenance page?

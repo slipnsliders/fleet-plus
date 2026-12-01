@@ -2,6 +2,16 @@
 
 Fleet+ reads the zone names you set in Kress (**Edit maps**). If the names follow one simple pattern, you can type or say any hole and area and Fleet+ finds the right zones on every map.
 
+## Fastest way: the naming walkthrough
+**⚙ Settings → 🏷 Zone names → ▶ Start naming.** Fleet+ shows each zone in orange on the map, with the mowers that work it. Type or tap 🎤 and say what it is, the way you'd tell the crew:
+
+- “rough on 5 by the bridge up to the green” → **05 Rough**, nickname **bridge**
+- “left rough on 14 near the cart path” → **14 Rough L**, nickname **cart path**
+- “north side of 5 rough” → **05 Rough N**
+- “event lawn by the clubhouse” → **Event Lawn**, nickname **clubhouse**
+
+Check the suggested name, press **Save & next** (or Enter), and move on. It takes about 10 seconds a zone. Fleet+ shows your names on every screen and understands them in orders. **Kress keeps its own names.** Fleet+ never renames anything in Kress. To make them match in Kress too, rename in Kress → Edit maps → Areas.
+
 ## The convention
 
 ```
@@ -31,6 +41,11 @@ Use one of these (the words in brackets also work when you speak):
 - **Bank**
 - **Native** (fescue)
 - **Green**
+
+## Sides of a hole
+Say a compass side and Fleet+ picks the zone(s) on that side of each hole: “mow the **north side** of 5 rough”, “keep off the **west end** of 12 fairway”. This works when that hole's area is split into two or more zones in Kress. If it's one zone, Fleet+ tells you and sends the mower to the whole zone. You can also name sides directly: `05 Rough N` / `05 Rough S`.
+
+Every mow or keep-off preview shows the chosen zones **in orange on the map**, so you can check them before you press send.
 
 ## Groups you can say
 - **Front nine / back nine:** "mow the front nine roughs", "keep mowers off the back nine every night 10pm-5am for irrigation"

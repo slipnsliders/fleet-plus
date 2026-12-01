@@ -12,17 +12,20 @@
 | 🗺 **Every map at once** | Overview and maps for all your locations: mowers, base stations, no-go areas. |
 | 🎤 **Plain-English scheduler** | Type or say it: *“go mow #5 rough”*, *“park all mowers 3-6am tonight for irrigation”*, *“skip mowing tomorrow for aerification”*. Mow, park or keep off zones, one-off or repeating. Shows exactly what changes, sends only after you confirm, puts the schedule back after. |
 | 💧 **Irrigation lockout** | Pick the hours, the nights and the holes; mowers stay off while the water runs. |
-| 🏷 **Zone names** | Name zones like `05 Rough` and say any hole and area. [Naming guide](ZONES.md). |
-| 📍 **Stuck-spot finder** | *“Hole 7: 7× stuck at the greenside bunker, mostly early morning.”* Export to Google Earth. |
+| 🏷 **Zone names** | Walk through your zones on the map and say what each one is (“rough on 5 by the bridge”). Then “go mow the north side of 5 rough” works, with the zones shown on the map before you confirm. [Naming guide](ZONES.md). |
+| 📍 **Stuck tracker** | Every stuck event pinned where it happened. Log the cause, mark a spot fixed, see if it comes back. *“Hole 7: 7× stuck at the greenside bunker, mostly early morning.”* CSV and Google Earth export. |
 | ▦ **Week schedule** | Every mower on every map, with park orders on top. |
 | 🌤 **Weather** | Frost and heavy-rain warnings with one-tap park suggestions. |
-| 🔧 **Maintenance** | Blade hours left, charge cycles, firmware, worst first. Mower notes. |
+| 🔧 **Maintenance log** | Blade hours left, last blade change, and a service log per mower (blades, wheels, repairs, washes) with a CSV. |
 | ☷ **Dealers** | A Customers page with every customer fleet, worst first. |
 
 <p>
 <img src="docs/img/06-desktop-scheduler-mow.png" width="49%" alt="Scheduler: go mow #5 rough">
 <img src="docs/img/06d-desktop-irrigation-lockout.png" width="49%" alt="Irrigation lockout">
-<img src="docs/img/04-desktop-issues-stuck-spots.png" width="49%" alt="Stuck spots">
+<img src="docs/img/06f-desktop-name-zones-walkthrough.png" width="49%" alt="Name zones walkthrough">
+<img src="docs/img/06g-desktop-confirm-zones-on-map.png" width="49%" alt="Confirm zones on the map">
+<img src="docs/img/04b-desktop-stuck-tracker.png" width="49%" alt="Stuck tracker">
+<img src="docs/img/07b-desktop-service-log.png" width="49%" alt="Maintenance log">
 <img src="docs/img/05-desktop-schedule.png" width="49%" alt="Schedule">
 <img src="docs/img/02-desktop-all-maps.png" width="49%" alt="All maps">
 <img src="docs/img/08-desktop-mower-panel.png" width="49%" alt="Mower details">

@@ -40,7 +40,8 @@ MAPS = {
       (1, "05 Rough", fairway([(250 + i * 8, -60 + i * 26) for i in range(14)], 28)),
       (2, "05 Surround", blob(370, 330, 22, 18)),
       (3, "07 Rough", fairway([(470 + i * 4, 320 - i * 27) for i in range(14)], 30)),
-      (4, "07 Approach", blob(520, -60, 24, 19))],
+      (4, "07 Approach", blob(520, -60, 24, 19)),
+      (5, "Zone 5", fairway([(205 + i * 8, -40 + i * 24) for i in range(12)], 12))],
       "excl": [("Bunker 3L", blob(330, 250, 9, 6, 20)), ("Bunker 7 greenside", blob(540, -40, 10, 7, 20)), ("Pond", blob(430, 120, 25, 40, 30))], "station": pt(300, -90)},
   'BACK': {"name": "Back Nine", "lid": 11, "zones": [
       (1, "12 Rough", fairway([(-300 - i * 6, 80 + i * 25) for i in range(15)], 30)),
@@ -121,7 +122,23 @@ ORDERS = [
   {"id": "o3", "raw": "Hold the Event Lawn Saturday 7am-6pm for the member-guest", "action": "park", "category": "event", "reason": "the member-guest",
    "targets": {"all": True, "names": [], "models": [], "zones": [1], "zoneNames": ["Event Lawn"], "owners": []}, "start": iso(sat + datetime.timedelta(hours=7)), "end": iso(sat + datetime.timedelta(hours=18)), "notes": [], "understood": True, "apply": True, "author": "Eugene", "created": iso(NOW - datetime.timedelta(hours=3)), "scopeOwner": ""},
 ]
-STORE = {"history": hist, "orders": ORDERS, "seenVersion": "0.7.0", "author": "Benton Hodges", "templates": ["Park all mowers 3-6am tonight for irrigation", "Park the Event Lawn Saturday 7am-6pm for an event"],
+def dago(d): return iso(NOW - datetime.timedelta(days=d))
+SPOTFIXES = [
+  {"id": "f1", "map": "70941|11|RANGE", "center": zone_center('RANGE', 3), "at": dago(15), "note": "Raised cut height on target green collar", "by": "Eugene", "where": "Target Greens"},
+  {"id": "f2", "map": "70941|12|CLUB", "center": MAPS['CLUB']['station'], "at": dago(2), "note": "Leveled the dock pad, cleaned contacts", "by": "Benton Hodges", "where": "base station"},
+]
+ISSUELOG = {}
+for e in hist:
+    if e["u"] == "F7": ISSUELOG[e["k"]] = {"cause": "Bunker lip", "note": "Dew + lip on 7 greenside", "by": "Eugene", "at": e["t"]}
+    if e["u"] == "B12": ISSUELOG[e["k"]] = {"cause": "Wet / steep slope", "note": "", "by": "Benton Hodges", "at": e["t"]}
+SERVICE = {
+  "F7": [{"id": "s1", "type": "Blade change", "at": dago(19), "hrs": 762.5, "note": "Full set, part 51930", "by": "Eugene", "n": "Hole 7"},
+         {"id": "s2", "type": "Wheels / tires", "at": dago(6), "hrs": 795.0, "note": "Front right wheel replaced (scuffed)", "by": "Eugene", "n": "Hole 7"}],
+  "R2": [{"id": "s3", "type": "Wash / clean", "at": dago(4), "hrs": None, "note": "Range balls packed under deck", "by": "Benton Hodges", "n": "Range 2"}],
+  "B12": [{"id": "s4", "type": "Firmware update", "at": dago(11), "hrs": None, "note": "Updated from Kress app", "by": "Benton Hodges", "n": "Hole 12"},
+          {"id": "s5", "type": "Blade change", "at": dago(30), "hrs": 845.0, "note": "", "by": "Eugene", "n": "Hole 12"}],
+}
+STORE = {"history": hist, "orders": ORDERS, "spotFixes": SPOTFIXES, "issueLog": ISSUELOG, "service": SERVICE, "seenVersion": "0.8.0", "author": "Benton Hodges", "templates": ["Park all mowers 3-6am tonight for irrigation", "Park the Event Lawn Saturday 7am-6pm for an event"],
          "notes": {"F7": [{"id": "n1", "text": "Greenside bunker lip on 7: lifts mowers most early mornings. Asked crew to add a no-go buffer.", "at": iso(NOW - datetime.timedelta(days=2)), "by": "Benton Hodges", "pin": True},
                          {"id": "n2", "text": "Front right wheel scuffed, check Friday.", "at": iso(NOW - datetime.timedelta(days=1)), "by": "Eugene"}]}}
 
@@ -214,8 +231,40 @@ async def main():
         await pg.screenshot(path=f'{out}/06e-desktop-irrigation-preview.png')
         print('irrigation →', await js(pg, "const d=R.querySelector('#draftCard'); return d.innerText.split('\\n').slice(0,5).join(' / ')"))
         await js(pg, "const d=R.querySelector('#discard'); if(d) d.click()")
+        await nav(pg, 'zones')
+        await js(pg, "const a=[...R.querySelectorAll('[data-walk]')].find(x=>x.closest('tr').textContent.includes('Zone 5')); a.click()"); await pg.wait_for_timeout(400)
+        await js(pg, "const t=R.querySelector('#zdesc'); t.value='left rough on five by the bridge up to the green'; t.dispatchEvent(new Event('input'))"); await pg.wait_for_timeout(300)
+        await pg.screenshot(path=f'{out}/06f-desktop-name-zones-walkthrough.png')
+        print('walk →', await js(pg, "return R.querySelector('#zname').value + ' | ' + R.querySelector('#zalias').value + ' | ' + R.querySelector('#zwarn').innerText"))
+        await js(pg, "R.querySelector('#zsave').click()"); await pg.wait_for_timeout(300)
+        await js(pg, "R.querySelector('#zdone').click()"); await pg.wait_for_timeout(300)
+        await nav(pg, 'orders')
+        await js(pg, "const c=R.querySelector('#cmd'); c.value='mow the bridge for an hour'; c.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))"); await pg.wait_for_timeout(500)
+        print('bridge order →', await js(pg, "const d=R.querySelector('#draftCard'); return d? d.innerText.split('\\n').slice(0,4).join(' / '):'none'"))
+        await js(pg, "const d=R.querySelector('#discard'); if(d) d.click()")
+        await js(pg, "const c=R.querySelector('#cmd'); c.value='mow the west side of 5 rough tonight 8 to 10pm'; c.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))"); await pg.wait_for_timeout(500)
+        await js(pg, "R.querySelector('#draftCard').scrollIntoView(); R.querySelector('.main').scrollTop -= 90"); await pg.wait_for_timeout(200)
+        await pg.screenshot(path=f'{out}/06g-desktop-confirm-zones-on-map.png')
+        print('west side →', await js(pg, "const d=R.querySelector('#draftCard'); return d.innerText.split('\\n').slice(0,3).join(' / ') + ' · orange ' + d.querySelectorAll('path[fill^=\"rgba(230\"]').length"))
+        await js(pg, "const d=R.querySelector('#discard'); if(d) d.click()")
         await nav(pg, 'schedule'); await pg.screenshot(path=f'{out}/05b-desktop-week-with-mow.png')
-        await nav(pg, 'care'); await pg.screenshot(path=f'{out}/07-desktop-maintenance.png')
+        await nav(pg, 'care')
+        await js(pg, "R.querySelector('[data-svcopen]').click()"); await pg.wait_for_timeout(250)
+        await js(pg, "const f=R.querySelector('[data-svcform]'); f.querySelector('.svcType').value='Blade change'; f.querySelector('.svcNote').value='Full set + bolts';"); 
+        await pg.screenshot(path=f'{out}/07-desktop-maintenance.png')
+        await js(pg, "R.querySelector('[data-svcsave]').click()"); await pg.wait_for_timeout(300)
+        await js(pg, "R.querySelector('.main').scrollTop=9999"); await pg.wait_for_timeout(200)
+        await pg.screenshot(path=f'{out}/07b-desktop-service-log.png')
+        print('service rows:', await js(pg, "return R.querySelectorAll('h2 + .card tbody tr').length"))
+        await nav(pg, 'issues')
+        await js(pg, "const s=R.querySelector('#trkMap'); s.value='70941|11|FRONT'; s.onchange()"); await pg.wait_for_timeout(300)
+        await js(pg, "R.querySelector('[data-trk]').click()"); await pg.wait_for_timeout(300)
+        await js(pg, "R.querySelector('#trkMap').scrollIntoView(); R.querySelector('.main').scrollTop -= 90"); await pg.wait_for_timeout(200)
+        await pg.screenshot(path=f'{out}/04b-desktop-stuck-tracker.png')
+        print('tracker:', await js(pg, "return [...R.querySelectorAll('[data-trkst]')].map(b=>b.innerText).join(' | ') + ' · pins ' + R.querySelectorAll('[data-pin]').length"))
+        await js(pg, "R.querySelector('.main').scrollTop=0"); await pg.wait_for_timeout(100)
+        print('fix col:', await js(pg, "return [...R.querySelectorAll('td[data-l=Fix]')].map(t=>t.innerText.replace(/\\s+/g,' ').trim()).join(' || ')"))
+        await nav(pg, 'overview')
         await nav(pg, 'overview')
         await js(pg, "const r=[...R.querySelectorAll('.mrow[data-mower]')].find(x=>x.textContent.includes('Hole 7')); r.click()"); await pg.wait_for_timeout(300)
         await pg.screenshot(path=f'{out}/08-desktop-mower-panel.png')

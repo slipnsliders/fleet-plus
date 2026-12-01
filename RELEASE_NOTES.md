@@ -1,5 +1,15 @@
 # Fleet+ release notes
 
+## 0.8.0 — 2026-11-30 (beta): name zones, stuck tracker, maintenance log
+- **🗣 Zone naming walkthrough** (⚙ Settings → 🏷 Zone names → ▶ Start naming): one zone at a time, lit up in orange on the map, with the mowers that work it. Type or say what it is: “rough on 5 by the bridge up to the green” → `05 Rough` + nickname “bridge”; “event lawn by the clubhouse” → `Event Lawn` + “clubhouse”. The names show on every Fleet+ screen and work in orders. Kress keeps its own names (nothing is renamed there). Included in backups.
+- **🧭 Compass sides:** “mow the north side of 5 rough”, “keep off the west end of 12 fairway” pick the zone(s) on that side of each hole. If the hole’s rough is a single Kress zone, Fleet+ says so and explains how to split it. Zone names can end in N/S/E/W (`05 Rough N`).
+- **🗺 Confirm on the map:** every mow or keep-off preview shows the target zones in orange before you send.
+- **Smarter “who goes”:** a zone nobody mows yet goes to the mower already working that hole, not every mower on the map.
+- **📋 Stuck tracker** (Issues): every stuck event (or every error) with map pins colored open / cleared / fixed; filter by map, mower and date range; log a cause (bunker lip, wet slope, tight boundary, debris…) and a note; CSV export.
+- **✅ Mark a spot fixed** on any stuck spot with what you did. The spot then shows “none since” or “3× since: came back”.
+- **🔧 Maintenance log** per mower: blade change, blade clean, wheels, wash, battery, firmware, repair, inspection, winterize. Logged with date, work hours (filled from Kress) and a note. Shown in the mower panel and on Maintenance (with “last blade change · N h ago”), plus a service-log CSV. Included in backups.
+- **Fixes:** zones named only with a number (“1”, “2”…) are flagged as can’t-be-said, with a rename/nickname hint; “for an hour” is no longer taken as the order’s reason.
+
 ## 0.7.0 — 2026-11-30 (beta): the plain-English scheduler
 - **🎤 Speak it.** Tap the mic in the Scheduler (or next to the command bar) and say “go mow number five rough”. The plan fills in as you talk. Nothing is sent until you confirm. Falls back to keyboard dictation where the browser has no speech support.
 - **🚜 Mow orders.** “go mow #5 rough”, “mow 12 fairway tonight 8-11pm”, “mow the back nine roughs weekdays 6-9am”. Fleet+ adds a one-off run on those zones, pauses that mower’s other runs then, and puts everything back after. With no time given, it runs now for 2 hours. Parks always win over mows.

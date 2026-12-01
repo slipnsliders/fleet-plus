@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.7.0';
+  const VERSION = '0.8.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -200,12 +200,12 @@
   const AREA_LOOKUP = {}; Object.entries(AREA_WORDS).forEach(([a, ws]) => ws.forEach((w) => { AREA_LOOKUP[w] = a; }));
   const AREA_ALT = Object.keys(AREA_LOOKUP).sort((a, b) => b.length - a.length).map((w) => w.replace(/ /g, '\\s+')).join('|');
   const areaOf = (w) => AREA_LOOKUP[String(w).toLowerCase().replace(/\s+/g, ' ')] || null;
-  const PARTS = { l: 'L', left: 'L', r: 'R', right: 'R', front: 'F', back: 'B', a: 'A', b: 'B', c: 'C', d: 'D' };
+  const PARTS = { l: 'L', left: 'L', r: 'R', right: 'R', front: 'F', back: 'B', north: 'N', south: 'S', east: 'E', west: 'W', a: 'A', b: 'B', c: 'C', d: 'D' };
 
   /** Read a Kress zone name in the Fleet+ convention: "05 Rough", "05 Rough L", "#7 Approach", "Hole 12 Tee", "Rough 05". Else null (a landmark name). */
   function parseZoneName(name) {
     const n = ' ' + String(name || '').toLowerCase().replace(/[_.]+/g, ' ').replace(/(\d)-(?=[a-z])/g, '$1 ').replace(/\s+/g, ' ').trim() + ' ';
-    const part = '(?: (l|r|left|right|front|back|a|b|c|d|\\d))?';
+    const part = '(?: (l|r|left|right|front|back|north|south|east|west|n|s|e|w|a|b|c|d|\\d))?';
     let m = n.match(new RegExp(`^ (?:#|hole |h|no |number )?0*(\\d{1,2}) (${AREA_ALT})${part} $`));
     let hole; let area; let p;
     if (m) { hole = Number(m[1]); area = areaOf(m[2]); p = m[3]; }
@@ -241,6 +241,44 @@
    * zoneList: [{ map, mapName, id, name, conv:{hole,area,part}|null, aliases:[...] }]
    * Understands "#5 rough", "5 rough", "hole 5", "rough on 5", "5 and 6 rough", "holes 1-3 rough", "front nine roughs", "all tees", "left", landmark names and nicknames.
    */
+  /**
+   * Turn a plain description into a Fleet+ zone name + nicknames.
+   * "rough on 5 by the bridge up to the green" → { name: '05 Rough', aliases: ['bridge'] }
+   * "range landing area" → { name: 'Range Landing Area', aliases: [] }
+   */
+  const PREPS = 'by|near|next to|behind|beside|along|past|around|up to|down to|to|from|between|at|under|over|towards?|off|in front of|left of|right of|across from|across';
+  function describeZone(text) {
+    let t = ' ' + normalizeSpoken(String(text || '')) + ' ';
+    const out = { name: '', aliases: [], conv: null, desc: String(text || '').trim() };
+    if (!t.trim()) return out;
+    // prepositional phrases name landmarks ("by the bridge", "up to the green")
+    const landmarks = [];
+    const reP = new RegExp(`\\b(?:${PREPS})\\s+(?:the\\s+|a\\s+)?([a-z][a-z' ]*?)(?=\\s+(?:${PREPS}|and|on|with)\\b|\\s*$)`, 'g');
+    let m;
+    const kept = t.replace(reP, (all, what) => { landmarks.push(what.trim()); return ' '; });
+    const side = /\bleft\b/.test(kept) ? 'L' : /\bright\b/.test(kept) ? 'R' : (kept.match(/\b(north|south|east|west)(?:ern)?\b/) || [])[1] ? { north: 'N', south: 'S', east: 'E', west: 'W' }[kept.match(/\b(north|south|east|west)(?:ern)?\b/)[1]] : null;
+    const am = kept.match(new RegExp(`\\b(${AREA_ALT})\\b`));
+    let area = am ? areaOf(am[1]) : null;
+    let hole = null;
+    if ((m = kept.match(/#0*(\d{1,2})\b/)) || (m = kept.match(/\bhole\s+#?0*(\d{1,2})\b/)) || (m = kept.match(new RegExp(`\\b0*(\\d{1,2})\\s+(?:${AREA_ALT})\\b`))) || (m = kept.match(new RegExp(`\\b(?:${AREA_ALT})\\s+(?:on|of|at)\\s+(?:hole\\s+|#)?0*(\\d{1,2})\\b`))) || (m = kept.match(/\bon\s+(?:hole\s+|#)?0*(\d{1,2})\b/))) hole = Number(m[1]);
+    if (!hole && (m = kept.match(/^\s*(?:[a-z]+\s+)*?0*(\d{1,2})\s*$/)) ) hole = Number(m[1]); // a lone number: "5 by the green surround"
+    if (!area && hole) { // "5 by the green surround": take the area from a landmark phrase
+      for (const lm of landmarks) { const a = lm.match(new RegExp(`\\b(${AREA_ALT})\\b`)); if (a) { area = areaOf(a[1]); break; } }
+    }
+    const isArea = (w) => new RegExp(`^(?:${AREA_ALT})$`).test(w);
+    out.aliases = [...new Set(landmarks.map((w) => w.replace(/\b(hole|#)\s*\d+\b/g, '').replace(/\s{2,}/g, ' ').trim())
+      .filter((w) => w.length >= 3 && !isArea(w) && !/^\d+$/.test(w) && !/^(the|it|there|here|end|middle|top|bottom)$/.test(w)))].slice(0, 3);
+    if (hole && hole <= 36 && area) {
+      out.conv = { hole, area, part: side };
+      out.name = conventionName(out.conv);
+    } else {
+      const words = (kept.trim() || landmarks[0] || t.trim()).split(/\s+/).filter((w) => !/^(the|a|an)$/.test(w)).slice(0, 4);
+      out.name = words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+      out.aliases = out.aliases.filter((a) => a !== t.trim());
+    }
+    return out;
+  }
+
   function resolveZones(text, zoneList) {
     const out = { refs: [], label: null, missing: null };
     if (!zoneList || !zoneList.length) return out;
@@ -284,7 +322,24 @@
       if (!found.length && (holes.size || conv.length)) out.missing = conv.length ? `No zone named like “${hs.length ? String(hs[0]).padStart(2, '0') + ' ' : ''}${[...areas][0] || 'Rough'}” on your maps. See ⚙ Settings → 🏷 Zone names.` : 'Your zones aren’t named by hole yet (like “05 Rough”), so Fleet+ can’t find hole numbers. See ⚙ Settings → 🏷 Zone names.';
     }
     const seen = new Set();
-    out.refs = hits.filter((z) => { const k = z.map + '|' + z.id; if (seen.has(k)) return false; seen.add(k); return true; }).map((z) => ({ map: z.map, id: z.id, name: z.name }));
+    let uniq = hits.filter((z) => { const k = z.map + '|' + z.id; if (seen.has(k)) return false; seen.add(k); return true; });
+    // 3) Compass sides: "north side of 5 rough" keeps the zone(s) on that side of each hole/area group (needs zone centers, z.c = [lat, lng])
+    const dm = t.match(/\b(north|south|east|west)(?:ern)?\b/);
+    if (dm && uniq.length) {
+      const dir = dm[1]; const groups = {};
+      uniq.forEach((z) => { const g = z.map + '|' + (z.conv ? z.conv.hole + z.conv.area : 'x'); (groups[g] = groups[g] || []).push(z); });
+      const key = { north: (z) => -z.c[0], south: (z) => z.c[0], east: (z) => -z.c[1], west: (z) => z.c[1] }[dir];
+      const keep = []; const single = [];
+      Object.values(groups).forEach((g) => {
+        const withC = g.filter((z) => Array.isArray(z.c));
+        if (withC.length < 2) { keep.push(...g); single.push(...g.map((z) => z.name)); return; }
+        withC.sort((a, b) => key(a) - key(b)); keep.push(...withC.slice(0, Math.ceil(withC.length / 2)));
+      });
+      uniq = keep;
+      if (single.length) out.note = `${[...new Set(single)].join(', ')} ${single.length > 1 ? 'are each one zone' : 'is one zone'} in Kress, so Fleet+ sends mowers to the whole zone, not just the ${dir} side. To split it, draw two zones in Kress (Edit maps) and name them like “05 Rough N” / “05 Rough S”.`;
+      if (out.label) out.label += ` (${dir} side)`;
+    }
+    out.refs = uniq.map((z) => ({ map: z.map, id: z.id, name: z.name }));
     if (out.refs.length && !out.label) out.label = [...new Set(out.refs.map((r) => r.name))].join(', ');
     return out;
   }
@@ -323,6 +378,7 @@
       const zr = resolveZones(tz.replace(/\b\d{1,2}(:\d{2})?\s*(am|pm)\b/g, ' ').replace(/\b\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/g, ' '), ctx.zoneList);
       if (zr.refs.length) { targets.zoneRefs = zr.refs; targets.zoneNames = [...new Set(zr.refs.map((r) => r.name))]; targets.zoneLabel = zr.label; }
       else if (zr.missing) notes.push(zr.missing);
+      if (zr.note) notes.push(zr.note);
     }
     for (const z of ctx.zoneList ? [] : ctx.zones || []) {
       if (!z.name || z.name.length < 3 || /^\d+$/.test(z.name)) continue;
@@ -516,7 +572,15 @@
       const ids = refs.filter((r) => r.map === mk).map((r) => r.id);
       let c = mowers.filter((m) => m.map === mk && inScope(m));
       if (tg.names.length || tg.models.length) c = c.filter(named);
-      else { const usual = c.filter((m) => m.slots.some((s) => s.zones.some((z) => ids.includes(z)))); if (usual.length) c = usual; }
+      else {
+        const usual = c.filter((m) => m.slots.some((s) => s.zones.some((z) => ids.includes(z))));
+        if (usual.length) c = usual;
+        else { // nobody mows that zone yet: prefer the mower(s) already working the same hole ("05 Rough L" → whoever mows "05 Rough")
+          const holes = new Set(refs.filter((r) => r.map === mk).map((r) => (parseZoneName(r.name) || {}).hole).filter(Boolean));
+          const sameHole = holes.size ? c.filter((m) => m.slots.some((s) => s.zones.some((z) => { const zz = (m.zones || []).find((x) => x.id === z); const pc = zz && parseZoneName(zz.name || ''); return pc && holes.has(pc.hole); }))) : [];
+          if (sameHole.length) c = sameHole;
+        }
+      }
       c.forEach((m) => out.push({ mower: m, zones: ids }));
     }
     return out;
@@ -983,6 +1047,12 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.8.0': [
+      '🗣 <b>Name your zones in plain English</b>: ⚙ Settings → 🏷 Zone names → ▶ Start naming. Each zone lights up on the map. Say what it is (“rough on 5 by the bridge up to the green”) and it becomes <code>05 Rough</code> with the nickname “bridge”. Kress keeps its own names.',
+      '🧭 <b>Sides of a hole</b>: “mow the north side of 5 rough” picks the zone(s) on that side. Every mow or keep-off preview now shows the zones in orange on the map, so you can check them before you send.',
+      '📋 <b>Stuck tracker</b> on Issues: every stuck event pinned where it happened, open / cleared / fixed, the cause logged, and a CSV. <b>Mark a spot fixed</b> and Fleet+ tells you if it comes back.',
+      '🔧 <b>Maintenance log</b> for each mower: blade changes, wheels, washes, repairs, firmware, with hours. On the Maintenance page and in the mower panel, with a CSV.',
+    ],
     '0.7.0': [
       '🎤 <b>Say it</b>: tap the mic in the <b>Scheduler</b> (or next to the command bar) and speak, e.g. “go mow number five rough” or “park all mowers from three to six a.m. tonight for irrigation”. The plan fills in as you talk; nothing is sent until you confirm.',
       '🚜 <b>Mow orders</b>: “go mow #5 rough”, “mow 12 fairway tonight 8-11pm”, “send Range 2 to the target greens until noon”. Fleet+ adds a one-off run on those zones, pauses that mower’s other runs then, and puts everything back after. Parks (irrigation, events) always win over mows.',
@@ -1011,7 +1081,7 @@
   const core = {
     VERSION, WHATS_NEW, LOOKAHEAD_DAYS, orderWindows, repeatText, nextOccurrence, parseOrder, planOrder, matchMowers, carveSchedule, occurrences, normalizeMower, fromMapSlot, fromDeviceSlot,
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
-    makeApi, loadFleet, zoneIdsFor, mowersForMow, parseZoneName, conventionName, normalizeSpoken, resolveZones, AREA_WORDS, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
+    makeApi, loadFleet, zoneIdsFor, mowersForMow, parseZoneName, conventionName, normalizeSpoken, resolveZones, describeZone, AREA_WORDS, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
     recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
