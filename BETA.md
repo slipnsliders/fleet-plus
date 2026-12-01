@@ -44,3 +44,6 @@ Follow **Install** on the project page: https://github.com/slipnsliders/fleet-pl
 - Orders more than 6 days long, or windows more than 6 days out, are saved and sent automatically when they're within 6 days.
 - Restoring after an order ends happens while Chrome is open with the extension, or the next time Fleet+ opens on that device.
 - Not affiliated with Kress or Positec.
+
+## Optional: the runner
+Want orders to go out and come back with no browser open? Follow [RUNNER.md](RUNNER.md) (about 10 minutes, free). Please report what the **🔑 Sign-in check** shows, ✅ or ❌, even if you stop there. That tells us whether it works for your Kress account type.

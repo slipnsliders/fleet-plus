@@ -31,7 +31,8 @@ async function tick() {
     const st = Object.assign({ orders: [], maps: {}, history: [], events: [] }, (await chrome.storage.local.get(KEY))[KEY]);
     const added = st.features && st.features.history === false ? [] : C.recordSnapshot(st, fleet);
     let changed = []; let bad = [];
-    if (fleet.mode === 'fleet') {
+    const runnerOn = !!(st.runner && st.runner.on && st.runner.repo && st.runner.token); // the runner sends/restores; this device only records
+    if (fleet.mode === 'fleet' && !runnerOn) {
       const work = st.orders.some((o) => o.apply && !o.cancelled) || Object.keys(st.maps || {}).length;
       if (work) {
         const res = await C.reconcile({ api, fleet, state: st });
@@ -43,7 +44,7 @@ async function tick() {
     const fresh = Object.assign({ orders: [], maps: {}, history: [], events: [] }, (await chrome.storage.local.get(KEY))[KEY]);
     fresh.history = C.mergeHistory(fresh.history, st.history);
     fresh.lastTick = new Date().toISOString();
-    if (fleet.mode === 'fleet') fresh.maps = st.maps;
+    if (fleet.mode === 'fleet' && !runnerOn) fresh.maps = st.maps;
     if (changed.length) {
       fresh.events = [...changed.map((r) => ({ at: new Date().toISOString(), text: `(background) ${r.kind === 'apply' ? 'Applied park window to' : 'Restored schedule on'} ${r.mapName}` })), ...(fresh.events || [])].slice(0, 200);
     }

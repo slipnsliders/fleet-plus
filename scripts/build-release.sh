@@ -8,6 +8,7 @@ V=$(python3 -c 'import json;print(json.load(open("extension/manifest.json"))["ve
 CV=$(grep -m1 -oP "VERSION = '\K[\d.]+" extension/core.js)
 [[ "$V" == "$CV" ]] || { echo "manifest.json is $V but core.js VERSION is $CV. Make them match."; exit 1; }
 node test/engine.test.js >/dev/null || { echo "Tests failed; not building."; exit 1; }
+node test/runner.test.mjs >/dev/null || { echo "Runner tests failed; not building."; exit 1; }
 echo "Fleet+ $V"
 mkdir -p "$OUT"
 

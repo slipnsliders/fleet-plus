@@ -1,5 +1,13 @@
 # Fleet+ release notes
 
+## 0.9.0 — 2026-12-01 (beta): the runner
+- **☁ Runner:** a free scheduled job in your own private GitHub repo. It sends due orders to Kress, restores schedules when orders end or are cancelled, and records stuck spots around the clock, so nothing depends on a browser being open. Every 30 minutes, plus right away when you confirm or cancel an order. Setup: [RUNNER.md](RUNNER.md).
+- **⚙ Settings → ☁ Runner:** connect with a repo + fine-grained token (kept on the device only, never in backups or reports), 🔑 sign-in check, 🧪 dry run, ▶ run now, ⏸ pause, and a hand-over that passes any schedules this device already changed to the runner.
+- **Shared orders:** with the runner on, every connected Fleet+ device (office computer, phone) uses the same orders. A cancel always wins over an edit.
+- **Conflicts** found by the runner show in Fleet+ with *Overwrite with Fleet+ version* / *Keep the Kress version*. GitHub emails you once when a new problem starts, not on every run.
+- With the runner on, this device's background check still records stuck spots but no longer sends orders itself.
+- The runner signs in like the Kress app (`id.kress.com` token, refreshed and cached encrypted). Tested against a fake Kress for: sign-in, token reuse/refresh/retry, dry run, apply, no repeat writes, exact restore, conflict, overwrite, keep, handover, pause, wrong password.
+
 ## 0.8.0 — 2026-11-30 (beta): name zones, stuck tracker, maintenance log
 - **🗣 Zone naming walkthrough** (⚙ Settings → 🏷 Zone names → ▶ Start naming): one zone at a time, lit up in orange on the map, with the mowers that work it. Type or say what it is: “rough on 5 by the bridge up to the green” → `05 Rough` + nickname “bridge”; “event lawn by the clubhouse” → `Event Lawn` + “clubhouse”. The names show on every Fleet+ screen and work in orders. Kress keeps its own names (nothing is renamed there). Included in backups.
 - **🧭 Compass sides:** “mow the north side of 5 rough”, “keep off the west end of 12 fairway” pick the zone(s) on that side of each hole. If the hole’s rough is a single Kress zone, Fleet+ says so and explains how to split it. Zone names can end in N/S/E/W (`05 Rough N`).

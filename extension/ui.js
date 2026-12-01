@@ -19,20 +19,21 @@
   const rawLoad = async () => { try { if (hasChrome) return (await chrome.storage.local.get(KEY))[KEY] || {}; return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
   const rawSave = async (v) => { try { if (hasChrome) await chrome.storage.local.set({ [KEY]: v }); else localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* blocked */ } };
   const FEATURE_DEFAULTS = { weather: true, history: true, stack: true, chips: true };
-  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, problemsOnly: false, zoneAliases: {}, zoneLabels: {}, irrigation: null, issueLog: {}, spotFixes: [], service: {} };
+  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, problemsOnly: false, zoneAliases: {}, zoneLabels: {}, irrigation: null, issueLog: {}, spotFixes: [], service: {}, runner: null };
   const feat = (k) => (S.features && k in S.features ? S.features[k] : FEATURE_DEFAULTS[k]) !== false;
   let S = Object.assign({}, DEFAULTS);
   let mapsDirty = false;
   /** Save without clobbering what the background worker wrote meanwhile. */
   async function persist() {
     const fresh = Object.assign({}, DEFAULTS, await rawLoad());
-    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, problemsOnly: !!S.problemsOnly, zoneAliases: S.zoneAliases || {}, zoneLabels: S.zoneLabels || {}, irrigation: S.irrigation || null, issueLog: S.issueLog || {}, spotFixes: S.spotFixes || [], service: S.service || {} });
+    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, problemsOnly: !!S.problemsOnly, zoneAliases: S.zoneAliases || {}, zoneLabels: S.zoneLabels || {}, irrigation: S.irrigation || null, issueLog: S.issueLog || {}, spotFixes: S.spotFixes || [], service: S.service || {}, runner: S.runner || null });
     out.history = C.mergeHistory(fresh.history, S.history);
     const evs = {}; [...(fresh.events || []), ...(S.events || [])].forEach((e) => { evs[e.at + e.text] = e; });
     out.events = Object.values(evs).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 200);
     if (mapsDirty) { out.maps = S.maps; mapsDirty = false; }
     S = Object.assign(S, { history: out.history, events: out.events, maps: out.maps });
     await rawSave(out);
+    if (runnerOn()) { const sig = JSON.stringify(S.orders); if (sig !== lastPushedSig && !pushingOrders) { lastPushedSig = sig; pushingOrders = true; pushOrders('orders updated', { dispatch: false }).catch((e) => { runnerErr = e.message; S.runner.unsent = true; lastPushedSig = ''; }).finally(() => { pushingOrders = false; }); } }
   }
   const logEvent = (text) => { S.events = [{ at: new Date().toISOString(), text }, ...(S.events || [])].slice(0, 200); };
 
@@ -62,6 +63,80 @@
     } finally { try { if (hasChrome) await chrome.storage.local.remove(LK); else localStorage.removeItem(LK); } catch (e) { /* ignore */ } }
   }
 
+  // ---------- ☁ Fleet+ runner: a scheduled job in the user's private GitHub repo sends/restores orders with no browser open ----------
+  const RUNNER_WF = 'fleet-plus-runner.yml';
+  let lastPushedSig = ''; let pushingOrders = false;
+  let runnerEngine = null; let runnerErr = null; let runnerPulledHist = 0; let runnerWait = null;
+  const runnerOn = () => !!(S.runner && S.runner.on && S.runner.repo && S.runner.token);
+  const runnerLinked = () => !!(S.runner && S.runner.repo && S.runner.token);
+  async function gh(path, opt = {}) {
+    const r = await fetch('https://api.github.com/repos/' + S.runner.repo + path, { method: opt.method || 'GET', cache: 'no-store',
+      headers: Object.assign({ Authorization: 'Bearer ' + S.runner.token, Accept: opt.raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }, opt.body ? { 'Content-Type': 'application/json' } : {}),
+      body: opt.body ? JSON.stringify(opt.body) : undefined });
+    if (r.status === 404 && opt.allow404) return null;
+    if (!r.ok) { let m = ''; try { m = (await r.json()).message || ''; } catch (e) { /* none */ } throw new Error(`GitHub ${r.status}${m ? ': ' + m : ''}`); }
+    if (r.status === 204) return {};
+    return opt.raw ? r.text() : r.json();
+  }
+  const b64 = (t) => btoa(unescape(encodeURIComponent(t)));
+  const unb64 = (t) => decodeURIComponent(escape(atob(String(t).replace(/\n/g, ''))));
+  async function ghRead(file) {
+    const j = await gh('/contents/state/' + file, { allow404: true }); if (!j) return null;
+    const txt = j.content && j.encoding === 'base64' ? unb64(j.content) : await gh('/contents/state/' + file, { raw: true });
+    try { return JSON.parse(txt); } catch (e) { return null; }
+  }
+  async function ghWrite(file, data, message) {
+    for (let i = 0; i < 3; i++) {
+      const cur = await gh('/contents/state/' + file, { allow404: true });
+      try { return await gh('/contents/state/' + file, { method: 'PUT', body: { message, content: b64(JSON.stringify(data, null, 2) + '\n'), sha: cur ? cur.sha : undefined } }); } catch (e) { if (!/GitHub (409|422)/.test(e.message) || i === 2) throw e; }
+    }
+  }
+  async function ghDispatch(mode = 'run') { const repo = await gh(''); await gh(`/actions/workflows/${RUNNER_WF}/dispatches`, { method: 'POST', body: { ref: repo.default_branch, inputs: { mode } } }); return new Date(); }
+  /** Merge orders from the runner repo (other devices) with ours: union by id; a cancel wins; otherwise the newer edit wins. */
+  function mergeOrders(local, remote) {
+    const by = {}; const stamp = (o) => new Date(o.edited || o.created || 0).getTime();
+    (remote || []).forEach((o) => { by[o.id] = o; });
+    (local || []).forEach((o) => { const r = by[o.id]; if (!r) { if (!S.runner.lastPull || stamp(o) > new Date(S.runner.lastPull).getTime() - 60000 || !S.runner.synced) by[o.id] = o; return; } if (o.cancelled && !r.cancelled) by[o.id] = o; else if (!r.cancelled && stamp(o) > stamp(r)) by[o.id] = o; });
+    return Object.values(by).sort((a, b) => new Date(a.created || 0) - new Date(b.created || 0));
+  }
+  async function pullRunner({ history = false } = {}) {
+    if (!runnerLinked()) return;
+    try {
+      runnerEngine = await ghRead('engine.json'); runnerErr = null;
+      if (runnerOn()) {
+        const doc = await ghRead('orders.json');
+        if (doc) { S.orders = mergeOrders(S.orders, doc.orders || []); S.runner.paused = !!doc.paused; }
+        S.runner.lastPull = new Date().toISOString(); S.runner.synced = true;
+      }
+      if ((history || Date.now() - runnerPulledHist > 30 * 60000) && feat('history')) {
+        const h = await ghRead('history.json'); if (Array.isArray(h)) S.history = C.mergeHistory(S.history || [], h); runnerPulledHist = Date.now();
+      }
+    } catch (e) { runnerErr = e.message; }
+  }
+  async function pushOrders(why, { dispatch = true } = {}) {
+    const doc = { orders: S.orders, paused: !!(S.runner && S.runner.paused), force: (S.runner && S.runner.force) || [], by: S.author || '', at: new Date().toISOString() };
+    await ghWrite('orders.json', doc, `Fleet+: ${why}${S.author ? ' (' + S.author + ')' : ''}`);
+    S.runner.lastPull = doc.at; S.runner.unsent = false; lastPushedSig = JSON.stringify(S.orders);
+    if (dispatch) { const t = await ghDispatch('run'); waitForRunner(t); }
+  }
+  /** After a dispatch, check the runner's result for a few minutes and show it. */
+  function waitForRunner(since, mode = 'run') {
+    runnerWait = { since: since.toISOString(), mode, tries: 0 }; render();
+    const tick = async () => {
+      if (!runnerWait) return; runnerWait.tries++;
+      try { runnerEngine = await ghRead('engine.json'); } catch (e) { runnerErr = e.message; }
+      const lr = runnerEngine && runnerEngine.lastRun;
+      if (lr && new Date(lr.at) >= new Date(new Date(runnerWait.since).getTime() - 30000) && (mode === 'any' || lr.mode === runnerWait.mode)) {
+        const res = (lr.results || []).filter((x) => x.kind === 'apply' || x.kind === 'restore');
+        banner = lr.ok ? { cls: 'ok', text: `☁ Runner ${lr.mode === 'check' ? 'sign-in check passed' : res.length ? res.map((x) => `${x.kind === 'apply' ? 'sent changes to' : 'restored'} ${x.map}`).join(' · ') : 'ran: nothing to change'}` } : { cls: 'bad', text: '☁ Runner: ' + lr.steps.filter((x) => !x.ok).map((x) => `${x.name}: ${x.detail}`).join(' · ') };
+        runnerWait = null; if (lr.ok && lr.mode === 'run') { try { fleet = applyLabels(await C.loadFleet(api)); } catch (e) { /* keep */ } } render(); return;
+      }
+      if (runnerWait.tries > 16) { banner = { cls: 'warn', text: '☁ The runner hasn’t reported back yet (GitHub can take a few minutes to start it). Check ⚙ Settings → Runner later.' }; runnerWait = null; render(); return; }
+      setTimeout(tick, 15000); render();
+    };
+    setTimeout(tick, 20000);
+  }
+
   async function refresh({ sync = true } = {}) {
     loading = true; loadError = null; render();
     try {
@@ -69,6 +144,7 @@
       fleet = applyLabels(await C.loadFleet(api));
       if (!S.author && fleet.actor) S.author = [fleet.actor.name, fleet.actor.surname].filter(Boolean).join(' ');
       if (feat('history')) C.recordSnapshot(S, fleet);
+      if (runnerLinked()) { await pullRunner(); if (runnerOn() && S.runner.unsent) { try { await pushOrders('retry unsent orders'); } catch (e) { runnerErr = e.message; } } lastPushedSig = JSON.stringify(S.orders); }
       if (sync && fleet.mode === 'fleet') await syncSchedules();
       await persist();
     } catch (e) { loadError = e.message || String(e); }
@@ -79,6 +155,7 @@
   }
 
   async function syncSchedules() {
+    if (runnerOn()) return; // the runner sends and restores; this device only plans
     const pending = (S.orders || []).some((o) => o.apply && !o.cancelled) || Object.keys(S.maps || {}).length;
     if (!pending) return;
     try {
@@ -331,6 +408,11 @@
     let h = '';
     if (banner) h += `<div class="banner ${banner.cls}">${esc(banner.text)} <a href="#" id="dismiss" style="float:right">✕</a></div>`;
     if (loadError) h += `<div class="banner bad">${esc(loadError)}</div>`;
+    if (runnerOn() && runnerEngine) Object.entries(runnerEngine.maps || {}).filter(([, v]) => v.conflict).forEach(([k, v]) => {
+      h += `<div class="banner bad">☁ <b>${esc(v.mapName)}</b>: ${esc(v.conflict)}<div class="row" style="margin-top:8px"><button class="btn danger sm" data-rforce="${esc(k)}">Overwrite with Fleet+ version</button><button class="btn ghost sm" data-rforget="${esc(k)}">Keep the Kress version</button></div></div>`;
+    });
+    if (runnerOn() && runnerEngine && runnerEngine.lastRun && !runnerWait) { const age = Date.now() - new Date(runnerEngine.lastRun.at); if (age > 3 * 3600000) h += `<div class="banner warn">☁ The runner last reported ${ago(runnerEngine.lastRun.at)}. Check its Actions page on GitHub (⚙ Settings → Runner).</div>`; }
+    if (runnerWait) h += `<div class="banner">☁ Waiting for the runner to report back…</div>`;
     Object.entries(S.maps || {}).filter(([, v]) => v.conflict).forEach(([k, v]) => {
       h += `<div class="banner bad"><b>${esc(v.mapName)}</b>: ${esc(v.conflict)}<div class="row" style="margin-top:8px"><button class="btn danger sm" data-force="${esc(k)}">Overwrite with Fleet+ version</button><button class="btn ghost sm" data-forget="${esc(k)}">Keep the Kress version</button></div></div>`;
     });
@@ -894,7 +976,24 @@
       ${sw('chips', '🏷 Warning chips', 'Blade due, silent, low battery, parked and notes on every mower row.')}
       <label class="sw"><input type="checkbox" id="autoOpen" ${S.autoOpen ? 'checked' : ''} style="margin-top:3px"><span><b>🚪 Open Fleet+ first</b><div class="muted">On Kress Fleet’s home page, open Fleet+ right away.</div></span></label>
       ${hasChrome ? `<label class="sw"><input type="checkbox" id="alerts" ${S.alerts !== false ? 'checked' : ''} style="margin-top:3px"><span><b>🔔 Desktop alerts</b><div class="muted">When a mower gets stuck or errors (checked every 10 min while Chrome is open). Allow alerts once in the Fleet+ toolbar pop-up.</div></span></label>` : ''}</div>
+      ${renderRunnerCard()}
       <div class="card row"><label style="flex:1"><b>Your name on orders and notes</b><br><input id="author" value="${esc(S.author)}" style="width:100%;margin-top:6px"></label></div>`;
+  }
+
+  function renderRunnerCard() {
+    const R = S.runner || {}; const lr = runnerEngine && runnerEngine.lastRun;
+    const steps = lr ? `<div class="hc" style="margin-top:6px">${lr.steps.map((x) => `<span>${x.ok ? '✅' : '❌'}</span><span><b>${esc(x.name)}</b>${x.detail ? ' · ' + esc(x.detail) : ''}</span>`).join('')}</div>` : '';
+    const repoUrl = R.repo ? `https://github.com/${esc(R.repo)}` : '';
+    if (!runnerLinked()) return `<div class="card"><b style="font-size:15px">☁ Runner</b> <span class="pill">beta</span>
+      <div class="muted" style="margin:6px 0">Keeps orders working when no browser is open: a free scheduled job in <b>your own private GitHub repo</b> sends orders to Kress and puts schedules back when they end. It also records stuck spots around the clock. Setup takes about 10 minutes: <a href="https://github.com/slipnsliders/fleet-plus/blob/main/RUNNER.md" target="_blank" rel="noopener">setup guide</a>.</div>
+      <div class="row"><input id="rRepo" placeholder="your-name/fleet-plus-runner" value="${esc(R.repo || '')}" style="flex:1;min-width:200px"><input id="rToken" type="password" placeholder="GitHub token (github_pat_…)" style="flex:1;min-width:200px"><button class="btn sm" id="rConnect">Connect</button></div>
+      <div class="muted" style="margin-top:6px">The token stays on this device. It is never put in backups, health checks or bug reports.</div></div>`;
+    const age = lr ? ago(lr.at) : 'never';
+    return `<div class="card"><div class="row"><b style="font-size:15px">☁ Runner</b> ${runnerOn() ? `<span class="pill ok">sending orders</span>` : `<span class="pill warn">connected · not sending yet</span>`} ${R.paused ? '<span class="pill warn">paused</span>' : ''}<span class="muted" style="margin-left:auto"><a href="${repoUrl}/actions" target="_blank" rel="noopener">${esc(R.repo)}</a></span></div>
+      <div class="muted" style="margin-top:6px">${lr ? `Last ${lr.mode === 'check' ? 'sign-in check' : lr.mode === 'plan' ? 'dry run' : 'run'} ${age}: ${lr.ok ? 'OK' : 'problem'}${runnerEngine.lastOk ? ` · last good run ${ago(runnerEngine.lastOk)}` : ''}${lr.tz ? ` · time zone ${esc(lr.tz)}` : ''}` : 'The runner hasn’t reported yet. Start with a sign-in check.'}${runnerErr ? ` · <span style="color:#c0392b">${esc(runnerErr)}</span>` : ''}</div>
+      ${steps}
+      <div class="row" style="margin-top:10px"><button class="btn ghost sm" data-rrun="check">🔑 Sign-in check</button><button class="btn ghost sm" data-rrun="plan">🧪 Dry run</button>${runnerOn() ? `<button class="btn ghost sm" data-rrun="run">▶ Run now</button><button class="btn ghost sm" id="rPause">${R.paused ? '▶ Resume runner' : '⏸ Pause runner'}</button>` : `<button class="btn sm" id="rHandover" ${lr && lr.ok && lr.steps.some((x) => x.name === 'Fleet access' && x.ok) ? '' : 'disabled title="Run a sign-in check that passes first"'}>☁ Let the runner send orders</button>`}<button class="btn ghost sm" id="rRefresh">↻</button><button class="btn ghost sm" id="rDisconnect">Disconnect</button></div>
+      <div class="muted" style="margin-top:8px">${runnerOn() ? 'This device plans and previews; the runner sends to Kress (within a minute or two after you confirm, and every 30 minutes otherwise). Orders are shared with every Fleet+ device connected to this runner.' : 'Until you let the runner send orders, this device keeps sending them as before.'}</div></div>`;
   }
 
   // ---------- kit tools: ✨ What's new · 🩺 Health check · 💾 Back up / restore ----------
@@ -923,6 +1022,7 @@
     add(latest ? latest === VERSION : null, latest ? (latest === VERSION ? `Up to date (${VERSION})` : `Fleet+ ${latest} is out; you have ${VERSION}. ${hasChrome ? 'Toolbar pop-up → Update now.' : 'Your userscript app updates it.'}`) : `Version ${VERSION} (couldn’t check for updates)`);
     const st = await rawLoad();
     if (hasChrome) add(st.lastTick ? Date.now() - new Date(st.lastTick) < 30 * 60000 : null, st.lastTick ? `Background check ran ${ago(st.lastTick)}` : 'Background check hasn’t run yet (it runs every 10 minutes while Chrome is open)');
+    if (runnerLinked()) { const lr = runnerEngine && runnerEngine.lastRun; add(lr ? lr.ok && Date.now() - new Date(lr.at) < 3 * 3600000 : null, lr ? `Runner (${runnerOn() ? 'sending orders' : 'connected'}) last reported ${ago(lr.at)}: ${lr.ok ? 'OK' : 'problem'}` : 'Runner connected but hasn’t reported yet'); }
     const conflicts = Object.values(S.maps || {}).filter((v) => v.conflict).length;
     add(!conflicts, `${Object.keys(S.maps || {}).length} map(s) currently edited by Fleet+${conflicts ? `, ${conflicts} with a conflict` : ''}`);
     add(true, `${S.orders.filter((o) => ['active', 'upcoming'].includes(C.orderStatus(o))).length} active/upcoming order(s) · ${(S.history || []).length} recorded errors · notes on ${Object.keys(S.notes || {}).length} mower(s)`);
@@ -1025,11 +1125,21 @@
 
   async function preview(nextState, info) {
     busy = true; render();
-    try { const sim = JSON.parse(JSON.stringify(nextState)); const res = await C.reconcile({ api, fleet, state: sim, dryRun: true }); confirmState = Object.assign({ preview: res, nextState }, info); } catch (e) { banner = { cls: 'bad', text: e.message }; }
+    try { const sim = JSON.parse(JSON.stringify(nextState)); if (runnerOn()) { try { runnerEngine = await ghRead('engine.json'); } catch (e) { /* use last */ } sim.maps = JSON.parse(JSON.stringify((runnerEngine && runnerEngine.maps) || {})); } const res = await C.reconcile({ api, fleet, state: sim, dryRun: true }); confirmState = Object.assign({ preview: res, nextState }, info); } catch (e) { banner = { cls: 'bad', text: e.message }; }
     busy = false; view = 'orders'; render();
   }
   async function commit() {
     busy = true; render();
+    if (runnerOn()) {
+      try {
+        S.orders = confirmState.nextState.orders; lastPushedSig = JSON.stringify(S.orders); await persist();
+        await pushOrders(confirmState.done || 'order update');
+        banner = { cls: 'ok', text: `${confirmState.done} · ☁ Handed to the runner. It sends this to Kress in a minute or two.` };
+        logEvent('Sent to the runner: ' + (confirmState.done || 'order update'));
+        confirmState = null; draft = null;
+      } catch (e) { banner = { cls: 'bad', text: 'Saved here, but couldn’t reach the runner: ' + e.message + '. Fleet+ will retry on the next refresh.' }; S.runner.unsent = true; await persist(); }
+      busy = false; render(); return;
+    }
     try {
       S = confirmState.nextState;
       const res = await withLock(() => C.reconcile({ api, fleet, state: S })); mapsDirty = true;
@@ -1189,6 +1299,36 @@
       try { S.maps[el.dataset.force].conflict = null; await withLock(() => C.reconcile({ api, fleet, state: S, force: true, onlyKeys: [el.dataset.force] })); mapsDirty = true; logEvent('Overwrote schedule after conflict'); await persist(); fleet = applyLabels(await C.loadFleet(api)); banner = { cls: 'ok', text: 'Schedule overwritten.' }; } catch (e) { banner = { cls: 'bad', text: e.message }; }
       busy = false; render();
     });
+    on('#rConnect', 'click', async () => {
+      const repo = ($('#rRepo').value || '').trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, ''); const token = ($('#rToken').value || '').trim();
+      if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) { toast('Enter owner/repo and a token'); return; }
+      S.runner = { repo, token, on: false }; busy = true; render();
+      try {
+        const info = await gh(''); if (!info.private) throw new Error('That repo is public. Make it private first (it holds your orders and course data).');
+        const wf = await gh(`/actions/workflows/${RUNNER_WF}`, { allow404: true }); if (!wf) throw new Error(`No ${RUNNER_WF} workflow in that repo yet (see the setup guide).`);
+        await pullRunner({ history: true }); await persist();
+        banner = { cls: 'ok', text: '☁ Connected. Run a sign-in check next.' };
+      } catch (e) { S.runner = null; banner = { cls: 'bad', text: '☁ ' + e.message }; }
+      busy = false; render();
+    });
+    on('[data-rrun]', 'click', async (el) => { try { const t = await ghDispatch(el.dataset.rrun); waitForRunner(t, el.dataset.rrun); toast('Runner started'); } catch (e) { banner = { cls: 'bad', text: '☁ ' + e.message }; render(); } });
+    on('#rRefresh', 'click', async () => { await pullRunner({ history: true }); await persist(); render(); });
+    on('#rDisconnect', 'click', async () => { if (!confirm(runnerOn() ? 'Disconnect the runner? It keeps running on GitHub until you disable its workflow; this device goes back to sending orders itself.' : 'Disconnect the runner from this device?')) return; S.runner = null; runnerEngine = null; await persist(); render(); });
+    on('#rPause', 'click', async () => { S.runner.paused = !S.runner.paused; try { await pushOrders(S.runner.paused ? 'runner paused' : 'runner resumed', { dispatch: false }); toast(S.runner.paused ? 'Runner paused: it won’t change any schedules' : 'Runner resumed'); } catch (e) { banner = { cls: 'bad', text: '☁ ' + e.message }; } await persist(); render(); });
+    on('#rHandover', 'click', async () => {
+      if (!confirm('Let the runner send orders?\n\nFrom now on the runner sends and restores schedules. Schedules this device changed are handed over so the runner can put them back. Every Fleet+ device connected to this runner shares the same orders.')) return;
+      busy = true; render();
+      try {
+        const doc = await ghRead('orders.json'); S.runner.on = true; S.runner.synced = false;
+        S.orders = mergeOrders(S.orders, (doc && doc.orders) || []);
+        if (Object.keys(S.maps || {}).length) { await ghWrite('handoff.json', { maps: S.maps, at: new Date().toISOString(), by: S.author || '' }, 'Fleet+: hand over edited schedules'); S.maps = {}; mapsDirty = true; }
+        await pushOrders('runner takes over');
+        logEvent('Runner took over sending orders'); banner = { cls: 'ok', text: '☁ The runner now sends orders. Checking its first run…' };
+      } catch (e) { S.runner.on = false; banner = { cls: 'bad', text: '☁ ' + e.message }; }
+      await persist(); busy = false; render();
+    });
+    on('[data-rforce]', 'click', async (el) => { if (!confirm('Overwrite the schedule someone changed in the Kress app with the Fleet+ version?')) return; S.runner.force = ((S.runner.force || []).filter((f) => f.key !== el.dataset.rforce)).concat({ key: el.dataset.rforce, at: new Date().toISOString() }); try { await pushOrders('overwrite after conflict'); } catch (e) { banner = { cls: 'bad', text: '☁ ' + e.message }; } await persist(); render(); });
+    on('[data-rforget]', 'click', async (el) => { S.runner.force = ((S.runner.force || []).filter((f) => f.key !== el.dataset.rforget)).concat({ key: el.dataset.rforget, at: new Date().toISOString(), forget: true }); try { await pushOrders('keep Kress version after conflict'); } catch (e) { banner = { cls: 'bad', text: '☁ ' + e.message }; } logEvent('Kept Kress schedule after conflict (runner)'); await persist(); render(); });
     on('[data-forget]', 'click', async (el) => { delete S.maps[el.dataset.forget]; mapsDirty = true; logEvent('Kept Kress schedule after conflict; Fleet+ will not restore that map'); await persist(); render(); });
     on('#author', 'change', (el) => { S.author = el.value.trim(); persist(); });
     on('#export', 'click', () => copy(S.orders.filter((o) => !o.cancelled).sort((a, b) => new Date(a.start) - new Date(b.start)).map(C.orderSummary).join('\n')));

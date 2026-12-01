@@ -138,7 +138,7 @@ SERVICE = {
   "B12": [{"id": "s4", "type": "Firmware update", "at": dago(11), "hrs": None, "note": "Updated from Kress app", "by": "Benton Hodges", "n": "Hole 12"},
           {"id": "s5", "type": "Blade change", "at": dago(30), "hrs": 845.0, "note": "", "by": "Eugene", "n": "Hole 12"}],
 }
-STORE = {"history": hist, "orders": ORDERS, "spotFixes": SPOTFIXES, "issueLog": ISSUELOG, "service": SERVICE, "seenVersion": "0.8.0", "author": "Benton Hodges", "templates": ["Park all mowers 3-6am tonight for irrigation", "Park the Event Lawn Saturday 7am-6pm for an event"],
+STORE = {"history": hist, "orders": ORDERS, "spotFixes": SPOTFIXES, "issueLog": ISSUELOG, "service": SERVICE, "seenVersion": "0.9.0", "author": "Benton Hodges", "templates": ["Park all mowers 3-6am tonight for irrigation", "Park the Event Lawn Saturday 7am-6pm for an event"],
          "notes": {"F7": [{"id": "n1", "text": "Greenside bunker lip on 7: lifts mowers most early mornings. Asked crew to add a no-go buffer.", "at": iso(NOW - datetime.timedelta(days=2)), "by": "Benton Hodges", "pin": True},
                          {"id": "n2", "text": "Front right wheel scuffed, check Friday.", "at": iso(NOW - datetime.timedelta(days=1)), "by": "Eugene"}]}}
 

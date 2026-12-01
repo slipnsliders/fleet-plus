@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.8.0';
+  const VERSION = '0.9.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -1047,6 +1047,10 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.9.0': [
+      '☁ <b>Runner (beta)</b>: orders keep working with no browser open. A free scheduled job in <b>your own private GitHub repo</b> sends orders to Kress, puts schedules back when they end, and records stuck spots around the clock. Set it up from ⚙ Settings → Runner (about 10 minutes).',
+      '🔄 With the runner on, every Fleet+ device connected to it (office computer, phone) shares the same orders.',
+    ],
     '0.8.0': [
       '🗣 <b>Name your zones in plain English</b>: ⚙ Settings → 🏷 Zone names → ▶ Start naming. Each zone lights up on the map. Say what it is (“rough on 5 by the bridge up to the green”) and it becomes <code>05 Rough</code> with the nickname “bridge”. Kress keeps its own names.',
       '🧭 <b>Sides of a hole</b>: “mow the north side of 5 rough” picks the zone(s) on that side. Every mow or keep-off preview now shows the zones in orange on the map, so you can check them before you send.',

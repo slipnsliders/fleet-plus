@@ -10,6 +10,7 @@
 | | |
 |---|---|
 | 🗺 **Every map at once** | Overview and maps for all your locations: mowers, base stations, no-go areas. |
+| ☁ **Runner** (optional) | A free scheduled job in your own private GitHub repo sends and restores orders with no browser open, and records stuck spots 24/7. [Set it up](RUNNER.md). |
 | 🎤 **Plain-English scheduler** | Type or say it: *“go mow #5 rough”*, *“park all mowers 3-6am tonight for irrigation”*, *“skip mowing tomorrow for aerification”*. Mow, park or keep off zones, one-off or repeating. Shows exactly what changes, sends only after you confirm, puts the schedule back after. |
 | 💧 **Irrigation lockout** | Pick the hours, the nights and the holes; mowers stay off while the water runs. |
 | 🏷 **Zone names** | Walk through your zones on the map and say what each one is (“rough on 5 by the bridge”). Then “go mow the north side of 5 rough” works, with the zones shown on the map before you confirm. [Naming guide](ZONES.md). |
