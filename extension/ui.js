@@ -19,14 +19,14 @@
   const rawLoad = async () => { try { if (hasChrome) return (await chrome.storage.local.get(KEY))[KEY] || {}; return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
   const rawSave = async (v) => { try { if (hasChrome) await chrome.storage.local.set({ [KEY]: v }); else localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* blocked */ } };
   const FEATURE_DEFAULTS = { weather: true, history: true, stack: true, chips: true };
-  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, fabMini: false, fabPos: null, problemsOnly: false, zoneAliases: {}, zoneLabels: {}, irrigation: null, issueLog: {}, spotFixes: [], service: {}, runner: null, tourDone: false };
+  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, fabMini: false, fabPos: null, latestVer: null, latestAt: 0, problemsOnly: false, zoneAliases: {}, zoneLabels: {}, irrigation: null, issueLog: {}, spotFixes: [], service: {}, runner: null, tourDone: false };
   const feat = (k) => (S.features && k in S.features ? S.features[k] : FEATURE_DEFAULTS[k]) !== false;
   let S = Object.assign({}, DEFAULTS);
   let mapsDirty = false;
   /** Save without clobbering what the background worker wrote meanwhile. */
   async function persist() {
     const fresh = Object.assign({}, DEFAULTS, await rawLoad());
-    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, fabMini: !!S.fabMini, fabPos: S.fabPos || null, problemsOnly: !!S.problemsOnly, zoneAliases: S.zoneAliases || {}, zoneLabels: S.zoneLabels || {}, irrigation: S.irrigation || null, issueLog: S.issueLog || {}, spotFixes: S.spotFixes || [], service: S.service || {}, runner: S.runner || null, tourDone: !!S.tourDone });
+    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, fabMini: !!S.fabMini, fabPos: S.fabPos || null, latestVer: S.latestVer || null, latestAt: S.latestAt || 0, problemsOnly: !!S.problemsOnly, zoneAliases: S.zoneAliases || {}, zoneLabels: S.zoneLabels || {}, irrigation: S.irrigation || null, issueLog: S.issueLog || {}, spotFixes: S.spotFixes || [], service: S.service || {}, runner: S.runner || null, tourDone: !!S.tourDone });
     out.history = C.mergeHistory(fresh.history, S.history);
     const evs = {}; [...(fresh.events || []), ...(S.events || [])].forEach((e) => { evs[e.at + e.text] = e; });
     out.events = Object.values(evs).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 200);
@@ -145,6 +145,7 @@
       fleet = applyLabels(await C.loadFleet(api));
       if (!S.author && fleet.actor) S.author = [fleet.actor.name, fleet.actor.surname].filter(Boolean).join(' ');
       if (feat('history')) C.recordSnapshot(S, fleet);
+      checkLatest(false).then(() => { if (updAvailable()) render(); });
       if (runnerLinked()) { await pullRunner(); if (runnerOn() && S.runner.unsent) { try { await pushOrders('retry unsent orders'); } catch (e) { runnerErr = e.message; } } lastPushedSig = JSON.stringify(S.orders); }
       if (sync && fleet.mode === 'fleet') await syncSchedules();
       await persist();
@@ -207,7 +208,7 @@
   .btn{border:0;border-radius:9px;padding:9px 14px;font-size:14px;font-weight:600;cursor:pointer;background:#1f4d2b;color:#fff}
   .btn.ghost{background:#eef1ed;color:#1f4d2b}.btn.danger{background:#fde0de;color:#a3261b}.btn.sm{padding:6px 10px;font-size:13px}.btn:disabled{opacity:.45;cursor:not-allowed}
   .card{background:#fff;border:1px solid #e1e5df;border-radius:12px;padding:14px;margin-bottom:12px}
-  .muted{color:#6b756b;font-size:13px}.tspot{position:fixed;border-radius:10px;border:3px solid #f0b429;z-index:2147483600;pointer-events:none}.tdim{position:fixed;background:rgba(10,20,12,.5);z-index:2147483600}.tcard{position:fixed;z-index:2147483601;background:#fff;border-radius:14px;padding:14px 16px;box-shadow:0 12px 40px rgba(0,0,0,.35);font-size:15px;line-height:1.45;color:#1b1f1b}.tcard .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.zmaps{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,420px));gap:10px}.svcform{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.svcform .svcNote{flex:1;min-width:180px}.svcform .svcHrs{width:96px}.svc{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;padding:6px 0;border-bottom:1px solid #e6ebe6}.svc button{border:0;background:none;color:#9aa39a;cursor:pointer}.trkgrid{display:grid;grid-template-columns:minmax(320px,1.25fr) minmax(300px,1fr);gap:12px;align-items:start}@media(max-width:900px){.trkgrid{grid-template-columns:1fr}}.trkmap{padding:12px;border:2px solid #1f4d2b}@media(min-width:901px){.trkmap{position:sticky;top:8px}}.trkmap .svgwrap svg{min-height:300px;background:#eef6ef;border-radius:8px}.trklegend{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:14px;font-weight:600}.trklegend i{display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:5px;vertical-align:-2px;border:2px solid #fff;box-shadow:0 0 0 1px #ccc}.trklist{max-height:640px;overflow:auto}.trk{padding:9px 14px;border-bottom:1px solid #e6ebe6;cursor:pointer}.trk.sel{background:#fff6e8}.trk:last-child{border-bottom:0}.trkform{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;cursor:default}.trkform input[type=text],.trkform #trkNote{flex:1;min-width:160px}.trkf select{max-width:200px}.walkgrid{display:grid;grid-template-columns:minmax(260px,1.1fr) 1fr;gap:16px;margin-top:10px}@media(max-width:820px){.walkgrid{grid-template-columns:1fr}}.irr summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.irr summary::-webkit-details-marker{display:none}.irrgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px}.irrgrid label{display:flex;flex-direction:column;gap:3px}.irrgrid input,.irrgrid select{width:100%;box-sizing:border-box}.irrsay{margin-top:8px;padding:8px 10px;background:#eef4fb;border-radius:8px;color:#1d4f80;font-size:14px}.chip.sel{background:#1f4d2b;color:#fff;border-color:#1f4d2b}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .muted{color:#6b756b;font-size:13px}.fchip.upd{background:#2f8a46;color:#fff;border-color:#2f8a46}.banner.upd{background:#e8f5ea;border:2px solid #2f8a46;color:#173d22}.tspot{position:fixed;border-radius:10px;border:3px solid #f0b429;z-index:2147483600;pointer-events:none}.tdim{position:fixed;background:rgba(10,20,12,.5);z-index:2147483600}.tcard{position:fixed;z-index:2147483601;background:#fff;border-radius:14px;padding:14px 16px;box-shadow:0 12px 40px rgba(0,0,0,.35);font-size:15px;line-height:1.45;color:#1b1f1b}.tcard .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.zmaps{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,420px));gap:10px}.svcform{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.svcform .svcNote{flex:1;min-width:180px}.svcform .svcHrs{width:96px}.svc{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;padding:6px 0;border-bottom:1px solid #e6ebe6}.svc button{border:0;background:none;color:#9aa39a;cursor:pointer}.trkgrid{display:grid;grid-template-columns:minmax(320px,1.25fr) minmax(300px,1fr);gap:12px;align-items:start}@media(max-width:900px){.trkgrid{grid-template-columns:1fr}}.trkmap{padding:12px;border:2px solid #1f4d2b}@media(min-width:901px){.trkmap{position:sticky;top:8px}}.trkmap .svgwrap svg{min-height:300px;background:#eef6ef;border-radius:8px}.trklegend{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:14px;font-weight:600}.trklegend i{display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:5px;vertical-align:-2px;border:2px solid #fff;box-shadow:0 0 0 1px #ccc}.trklist{max-height:640px;overflow:auto}.trk{padding:9px 14px;border-bottom:1px solid #e6ebe6;cursor:pointer}.trk.sel{background:#fff6e8}.trk:last-child{border-bottom:0}.trkform{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;cursor:default}.trkform input[type=text],.trkform #trkNote{flex:1;min-width:160px}.trkf select{max-width:200px}.walkgrid{display:grid;grid-template-columns:minmax(260px,1.1fr) 1fr;gap:16px;margin-top:10px}@media(max-width:820px){.walkgrid{grid-template-columns:1fr}}.irr summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.irr summary::-webkit-details-marker{display:none}.irrgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px}.irrgrid label{display:flex;flex-direction:column;gap:3px}.irrgrid input,.irrgrid select{width:100%;box-sizing:border-box}.irrsay{margin-top:8px;padding:8px 10px;background:#eef4fb;border-radius:8px;color:#1d4f80;font-size:14px}.chip.sel{background:#1f4d2b;color:#fff;border-color:#1f4d2b}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   .pill{display:inline-block;border-radius:999px;padding:2px 8px;font-size:12px;font-weight:600;background:#eef1ed;color:#445}
   .ok{background:#dcf2e1;color:#1d6b33}.warn{background:#fff1d6;color:#8a5a00}.bad{background:#fde0de;color:#a3261b}.info{background:#e1ecfb;color:#1d4f91}
   .k-mowing{background:#2f8a46}.k-home{background:#3b7dd8}.k-returning{background:#7a5cc7}.k-error{background:#c0392b}.k-offline{background:#9aa39a}
@@ -319,6 +320,7 @@
     const v = b.dataset.fgo;
     if (v === 'menu') { if (fabDragged) { fabDragged = false; return; } fabOpen = !fabOpen; renderStack(); return; }
     fabOpen = false;
+    if (v === 'update') { view = 'settings'; drawer = null; toggle(true); doUpdate(); return; }
     if (v === 'min' || v === 'max') { S.fabMini = v === 'min'; persist(); renderStack(); return; }
     view = v === 'say' ? 'orders' : v; drawer = null; toggle(true); render();
     if (v === 'say') { const c = $('#cmd'); if (c) { c.focus(); startVoice(c); } }
@@ -454,6 +456,7 @@
     let h = '';
     if (banner) h += `<div class="banner ${banner.cls}">${esc(banner.text)} <a href="#" id="dismiss" style="float:right">✕</a></div>`;
     if (loadError) h += `<div class="banner bad">${esc(loadError)}</div>`;
+    h += updateBanner();
     if (updProblem) h += `<div class="banner bad">⚠ Fleet+ can’t update itself: ${esc(updProblem)} <a href="https://github.com/slipnsliders/fleet-plus/blob/main/BETA.md#install" target="_blank" rel="noopener">How to fix</a></div>`;
     if (runnerOn() && runnerEngine) Object.entries(runnerEngine.maps || {}).filter(([, v]) => v.conflict).forEach(([k, v]) => {
       h += `<div class="banner bad">☁ <b>${esc(v.mapName)}</b>: ${esc(v.conflict)}<div class="row" style="margin-top:8px"><button class="btn danger sm" data-rforce="${esc(k)}">Overwrite with Fleet+ version</button><button class="btn ghost sm" data-rforget="${esc(k)}">Keep the Kress version</button></div></div>`;
@@ -1038,6 +1041,7 @@
   function renderSettings() {
     const sw = (k, label, hint) => `<label class="sw"><input type="checkbox" data-feat="${k}" ${feat(k) ? 'checked' : ''} style="margin-top:3px"><span><b>${label}</b><div class="muted">${hint}</div></span></label>`;
     return `<div class="card"><b style="font-size:15px">🧰 Fleet+ ${VERSION}</b> <span class="muted">· ${hasChrome ? 'Chrome extension' : 'phone / bookmark edition'}</span>
+      <div class="row" style="margin-top:8px;align-items:center">${updAvailable() ? `<span class="pill warn">Update available: ${esc(latestVer)}</span><button class="btn sm" id="updNow">Update now</button>` : latestVer ? `<span class="pill ok">✓ Up to date</span><span class="muted">latest is ${esc(latestVer)}</span>` : '<span class="muted">Haven’t checked for updates yet</span>'}<button class="btn ghost sm" id="updCheck">🔄 Check for updates</button></div>
       <div class="row" style="margin-top:10px"><button class="btn ghost sm" data-tool="tour">🧭 Take the tour</button><button class="btn ghost sm" data-tool="new">✨ What's new</button><button class="btn ghost sm" data-tool="health">🩺 Health check</button><button class="btn ghost sm" data-tool="backup">💾 Back up / restore</button><button class="btn ghost sm" data-nav="zones">🏷 Zone names</button><button class="btn ghost sm" data-tool="bug">🐞 Report a problem</button><button class="btn ghost sm" data-tool="idea">💡 Suggest an idea</button><button class="btn ghost sm" data-tool="defaults">↺ All switches to default</button></div>
       <div class="muted" style="margin-top:8px">Beta: thanks for testing! Reports open a short form on GitHub (free account). Your name, customers and locations are left out.</div></div>
       <div class="card"><b style="font-size:15px">Features</b>
@@ -1106,6 +1110,45 @@
   async function endPauses(o) {
     const ms = Object.keys(o.pauses || {}).map((u) => mowerByUuid(u)).filter(Boolean);
     const res = await sendPauses(ms, 0); return res.filter((r) => !r.acked).map((r) => r.mower);
+  }
+
+  // ---------- 🔄 Updates: tell people plainly when a new version is out, and how to get it on this device ----------
+  const RAW = 'https://raw.githubusercontent.com/slipnsliders/fleet-plus/main/downloads/';
+  const USERSCRIPT_URL = RAW + 'Fleet-Plus.user.js';
+  let latestVer = null; let updState = null; // null | 'checking' | 'updating' | 'reload' | 'steps' | error text
+  const verCmp = (a, b) => { const x = String(a).split('.').map(Number); const y = String(b).split('.').map(Number); for (let i = 0; i < 4; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
+  const updAvailable = () => latestVer && verCmp(latestVer, VERSION) > 0;
+  const deviceKind = () => (hasChrome && chrome.runtime && chrome.runtime.id ? 'extension' : /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && 'ontouchend' in document) ? 'ios' : /Android/.test(navigator.userAgent) ? 'android' : 'script');
+  async function checkLatest(force) {
+    if (!force && S.latestAt && Date.now() - S.latestAt < 3 * 3600000 && S.latestVer) { latestVer = S.latestVer; return; }
+    try { const v = (await (await fetch(RAW + 'version.json?t=' + Date.now(), { cache: 'no-store' })).json()).version; if (v) { latestVer = v; S.latestVer = v; S.latestAt = Date.now(); persist(); } } catch (e) { /* offline: try later */ }
+  }
+  function updateSteps() {
+    const k = deviceKind();
+    if (k === 'ios') return '<ol style="margin:6px 0 0;padding-left:20px"><li>Safari opens the Fleet+ file (a page of code is normal).</li><li>Tap the <b>extensions icon</b> in the address bar → <b>Userscripts</b> → <b>Install</b>.</li><li>Come back here and pull down to reload Kress Fleet.</li></ol>';
+    if (k === 'android') return '<ol style="margin:6px 0 0;padding-left:20px"><li>Tampermonkey opens the update page.</li><li>Tap <b>Update</b> (or <b>Install</b>).</li><li>Come back here and reload Kress Fleet.</li></ol>';
+    return '<ol style="margin:6px 0 0;padding-left:20px"><li>Your userscript app opens the update page.</li><li>Click <b>Update</b> / <b>Install</b>.</li><li>Reload Kress Fleet.</li></ol>';
+  }
+  async function doUpdate() {
+    const k = deviceKind();
+    if (k === 'extension') {
+      updState = 'updating'; render();
+      try {
+        const res = await new Promise((resolve) => chrome.runtime.sendMessage({ fpUpd: 'check' }, (r) => resolve(r || { ok: false, error: (chrome.runtime.lastError || {}).message || 'no answer' })));
+        updState = res.ok ? (res.updated ? 'reload' : 'uptodate') : (res.error || 'Couldn’t update');
+      } catch (e) { updState = 'reload'; } // the extension reloads itself mid-update, which can cut the reply off
+      render(); return;
+    }
+    updState = 'steps'; render();
+    window.open(USERSCRIPT_URL + '?v=' + encodeURIComponent(latestVer || Date.now()), '_blank');
+  }
+  function updateBanner() {
+    if (updState === 'reload') return `<div class="banner ok">✅ Fleet+ updated. <button class="btn sm" id="updReload">Reload Kress Fleet to finish</button></div>`;
+    if (updState === 'updating') return '<div class="banner">🔄 Updating Fleet+…</div>';
+    if (updState === 'uptodate') return `<div class="banner ok">✅ You have the latest Fleet+ (${esc(VERSION)}). <a href="#" id="updDismiss">OK</a></div>`;
+    if (!updAvailable() && updState !== 'steps') return typeof updState === 'string' && !['checking'].includes(updState) && updState ? `<div class="banner bad">Update problem: ${esc(updState)} <a href="https://slipnsliders.github.io/fleet-plus/beta.html#update" target="_blank" rel="noopener">How to update by hand</a></div>` : '';
+    if (updState === 'steps') return `<div class="banner ok"><b>Finish the update (${esc(latestVer || 'new version')}):</b>${updateSteps()}<div class="row" style="margin-top:6px"><button class="btn sm" id="updAgain">Open the update again</button><button class="btn ghost sm" id="updReload">I installed it: reload</button></div></div>`;
+    return `<div class="banner upd"><b>🔄 Update available: Fleet+ ${esc(latestVer)}</b> <span class="muted">(you have ${esc(VERSION)})</span> <button class="btn sm" id="updNow">Update now</button> <a href="https://github.com/slipnsliders/fleet-plus/blob/main/RELEASE_NOTES.md" target="_blank" rel="noopener">What’s new</a></div>`;
   }
 
   // ---------- kit tools: ✨ What's new · 🩺 Health check · 💾 Back up / restore ----------
@@ -1248,7 +1291,7 @@
     const chip = (go, icon, label, cls = '', title = '', n = 0) => `<button class="fchip ${cls}" data-fgo="${go}" title="${esc(title || label)}" aria-label="${esc(title || label)}">${icon}<span class="lbl">${label ? ' ' + label : ''}</span>${n ? ` <b class="n">${n}</b>` : ''}</button>`;
     // Each chip says what it does (no icon-only buttons), nearest-the-thumb = most used
     const C2 = (go, text, cls = '', title = '') => `<button class="fchip ${cls}" data-fgo="${go}" title="${esc(title || text.replace(/<[^>]+>/g, ''))}">${text}</button>`;
-    const menu = () => [C2('schedule', '▦ This week’s mowing', '', 'Every mower’s week, with your orders'),
+    const menu = () => [...(updAvailable() ? [C2('update', `🔄 Update Fleet+ to ${esc(latestVer)}`, 'upd', 'A new Fleet+ is out')] : []), C2('schedule', '▦ This week’s mowing', '', 'Every mower’s week, with your orders'),
       C2('map', '🗺 Fleet map', '', 'All maps with mowers and stuck spots'),
       C2('orders', parks ? `📋 Orders <span class="sub">${parks} running</span>` : '📋 Park or mow…', '', parks ? `${parks} order(s) running now` : 'Make a park, mow or irrigation order'),
       C2('say', '🎤 Say an order', '', 'Speak it: “park all mowers 3-6am tonight for irrigation”'),
@@ -1267,7 +1310,7 @@
         if (upper) { fab.style.top = pillTop + 'px'; fab.style.bottom = 'auto'; } else { fab.style.top = 'auto'; fab.style.bottom = Math.max(4, innerHeight - pillTop - PILL_H) + 'px'; }
       } else { fab.style.left = ''; fab.style.top = ''; fab.style.bottom = ''; fab.style.right = ''; }
       fab.classList.toggle('down', !!upper);
-      const pill = `<button class="fchip pill${fabOpen ? ' on' : ''}" data-fgo="menu" title="Fleet+ shortcuts (drag to move)">Fleet+${errs.length ? `<span class="ct">${errs.length}</span>` : ''}<span class="sub">${fabOpen ? '✕' : '▴'}</span></button>`;
+      const pill = `<button class="fchip pill${fabOpen ? ' on' : ''}" data-fgo="menu" title="Fleet+ shortcuts (drag to move)">Fleet+${updAvailable() ? '<span class="ct" style="background:#2f8a46" title="Update available">↑</span>' : ''}${errs.length ? `<span class="ct">${errs.length}</span>` : ''}<span class="sub">${fabOpen ? '✕' : '▴'}</span></button>`;
       const list = fabOpen ? `<div class="fmenu">${(upper ? menu() : menu()).join('')}<div class="fcap" style="align-self:flex-start">Drag the Fleet+ pill to move it</div></div>` : '';
       fab.innerHTML = upper ? pill + list : list + pill;
       const stp = $('#stack'); if (stp) stp.style.display = 'none'; // the pill's count says it; no cards over Kress's map
@@ -1539,6 +1582,11 @@
     on('[data-rforget]', 'click', async (el) => { S.runner.force = ((S.runner.force || []).filter((f) => f.key !== el.dataset.rforget)).concat({ key: el.dataset.rforget, at: new Date().toISOString(), forget: true }); try { await pushOrders('keep Kress version after conflict'); } catch (e) { banner = { cls: 'bad', text: '☁ ' + e.message }; } logEvent('Kept Kress schedule after conflict (runner)'); await persist(); render(); });
     on('#pauseGo', 'click', () => doPause());
     on('#pauseSched', 'click', () => { const { o, next } = modal.pause; modal = null; preview(next, { title: 'Send to mowers?', subtitle: `${C.orderSummary(o)}. Fleet+ edits these map schedules now and restores them after ${C.fmtTime(new Date(o.end))} ${new Date(o.end).toLocaleDateString()}.`, okLabel: 'Confirm & send', done: 'Order sent. Schedules will be restored when it ends.' }); });
+    on('#updNow', 'click', () => doUpdate());
+    on('#updAgain', 'click', () => window.open(USERSCRIPT_URL + '?v=' + Date.now(), '_blank'));
+    on('#updReload', 'click', () => location.reload());
+    on('#updDismiss', 'click', (el, e) => { e.preventDefault(); updState = null; render(); });
+    on('#updCheck', 'click', async () => { updState = 'checking'; render(); await checkLatest(true); updState = updAvailable() ? null : 'uptodate'; render(); });
     on('[data-forget]', 'click', async (el) => { delete S.maps[el.dataset.forget]; mapsDirty = true; logEvent('Kept Kress schedule after conflict; Fleet+ will not restore that map'); await persist(); render(); });
     on('#author', 'change', (el) => { S.author = el.value.trim(); persist(); });
     on('#export', 'click', () => copy(S.orders.filter((o) => !o.cancelled).sort((a, b) => new Date(a.start) - new Date(b.start)).map(C.orderSummary).join('\n')));
@@ -1546,6 +1594,7 @@
   }
 
   if (hasChrome) { try { chrome.storage.local.get(['fpUpdProblem'], (v) => { if (v && v.fpUpdProblem) { updProblem = v.fpUpdProblem; render(); } }); } catch (e) { /* not the extension */ } }
+  setTimeout(() => { if (S.latestVer) latestVer = S.latestVer; checkLatest(false).then(() => { if (updAvailable()) { renderStack(); if (app.classList.contains('open')) render(); } }); }, 1500);
   window.__fleetPlus = { toggle, refresh, version: VERSION };
   render();
   rawLoad().then((s) => {

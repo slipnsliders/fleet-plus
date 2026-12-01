@@ -8,6 +8,9 @@ Thanks for testing Fleet+! It's a free add-on for **Kress Fleet** (fleet.kress.c
 - A **Kress Fleet login** for your course (a "Fleet commander" login can send orders; a dealer login can plan only).
 - **Computer:** Chrome or Edge. **Phone/iPad:** the Userscripts app (iPhone/iPad, App Store) or Tampermonkey (Android, in Firefox or Edge).
 
+## Updating
+Fleet+ shows a green **🔄 Update available** bar when there's a new version. Tap **Update now**. Step-by-step for each device: https://slipnsliders.github.io/fleet-plus/beta.html#update
+
 ## Install
 Follow **Install** on the project page: https://github.com/slipnsliders/fleet-plus#install (two minutes on a computer, three on a phone). Fleet+ updates itself after that.
 

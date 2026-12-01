@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.11.3';
+  const VERSION = '0.11.4';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -1135,6 +1135,9 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.11.4': [
+      '🔄 <b>Updating is now obvious.</b> When a new Fleet+ is out you’ll see a green “Update available” bar with an <b>Update now</b> button (and ↑ on the phone pill). On a computer it updates in place; on a phone it opens the update and shows exactly which buttons to tap. ⚙ Settings shows your version, the latest one, and 🔄 Check for updates.',
+    ],
     '0.11.3': [
       '↕ Fixed: on iPhone you couldn’t scroll to the very bottom of Fleet+ screens. The bottom was hidden behind Safari’s toolbar.',
     ],

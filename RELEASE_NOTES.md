@@ -1,5 +1,11 @@
 # Fleet+ release notes
 
+## 0.11.4 — 2026-12-01 (beta): obvious updates
+- **🔄 Update available** bar in Fleet+ whenever GitHub has a newer version (checked every 3 hours, or on demand). **Update now**: on a computer, runs the built-in updater and offers a one-click reload. On iPhone/iPad and Android, opens the update and shows the exact taps (Userscripts → Install, or Tampermonkey → Update), with “I installed it: reload”.
+- ⚙ **Settings** shows *Update available: X* or *✓ Up to date (latest is X)*, plus **🔄 Check for updates**.
+- On Kress pages, the phone pill shows a green **↑** and the shortcuts list starts with **🔄 Update Fleet+ to X**.
+- **Beta page:** a 🔄 *Updating Fleet+* section with the latest version shown live, one-tap steps for iPhone, Android and computer, and the fix for a computer copy stuck on an old version.
+
 ## 0.11.3 — 2026-12-01 (beta)
 - **iPhone scrolling fixed.** The Fleet+ screen was sized with `100vh`. On iPhone Safari that's the height with the toolbars hidden, so the bottom of every screen sat behind Safari's toolbar and you couldn't scroll to it. The frame now fills exactly the visible screen (`inset:0` and `100%` heights, no `vh`). The layout test checks that the frame matches the visible screen and that no frame rule uses `100vh`.
 

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Fleet+ for Kress Fleet",
-  "version": "0.11.3",
+  "version": "0.11.4",
   "description": "Plain-English mowing orders (park for irrigation, events, aerification) that edit and restore Kress Fleet schedules.",
   "permissions": [
     "storage",

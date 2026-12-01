@@ -16,7 +16,7 @@ a.btn.ghost,button.btn.ghost{background:#fff;color:#1f4d2b;border:1px solid #1f4
 ol{padding-left:22px}ol li,ul li{margin:8px 0}.muted{color:#6b756b;font-size:14px}code{background:#eef1ed;padding:1px 5px;border-radius:4px;font-size:14px;word-break:break-all}
 kbd{border:1px solid #cfd6cc;border-bottom-width:2px;border-radius:5px;padding:0 5px;font-family:inherit;font-size:14px;background:#fff;white-space:nowrap}
 .seg{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}.seg button{border:1px solid #1f4d2b;background:#fff;color:#1f4d2b;border-radius:20px;padding:8px 14px;font-weight:700;font-size:15px;cursor:pointer}.seg button.on{background:#1f4d2b;color:#fff}
-.pane{display:none}.pane.on{display:block}
+.pane{display:none}.pane.on{display:block}.upane{display:none}.upane.on{display:block}
 /* tour */
 .tour{background:#fff;border:1px solid #e1e5df;border-radius:12px;padding:10px;margin:10px 0}
 .tour .frame{position:relative;background:#dfe5dd;border-radius:8px;overflow:hidden;display:flex;justify-content:center;touch-action:pan-y}
@@ -40,9 +40,11 @@ textarea{min-height:70px}
 <header><div class="wrap">
 <h1>Fleet+ <small>beta</small></h1>
 <p class="lead">Thanks for testing! Fleet+ is a free add-on for <b>Kress Fleet</b> (fleet.kress.com): every map and mower on one screen, a scheduler you can talk to (“park all mowers 3–6am tonight for irrigation”, “go mow #5 rough”), stuck-spot patterns and a maintenance log. Plan on about <b>20 minutes</b>, then send me your answers from the form at the bottom.</p>
-<p class="muted" style="color:#cfe0d3;margin:10px 0 0">— Benton Hodges, Mountain West Turf Tech · current version <b>0.11.3</b> (Dec 1, 2026)</p>
+<p class="muted" style="color:#cfe0d3;margin:10px 0 0">— Benton Hodges, Mountain West Turf Tech · latest version <b class="latestV">0.11.4</b></p>
 </div></header>
 <div class="wrap">
+
+<div class="card tip" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="font-size:22px">🔄</span><span style="flex:1;min-width:200px"><b>Already installed?</b> The latest Fleet+ is <b class="latestV">…</b>. <a href="#update">How to update →</a></span></div>
 
 <div class="card ok"><b>Is it safe to try?</b> Yes. Fleet+ only <b>reads</b> your fleet until you confirm an order, and it shows you the exact change first. Your login stays in your browser. Fleet+ has no server and no account.</div>
 
@@ -104,6 +106,29 @@ textarea{min-height:70px}
 </div></div>
 
 <p class="muted">Check the version next to the <b>Fleet+</b> name (top left on a computer, ⚙ under More on a phone). You'll put it in the form.</p>
+
+<h2 id="update">🔄 Updating Fleet+</h2>
+<div class="card">
+<p style="margin-top:0;font-size:17px">Latest version: <b class="latestV">…</b>. <span class="muted">Check yours: Fleet+ → ⚙ Settings (phone: More → ⚙ Settings).</span></p>
+<p><b>The easy way:</b> when there's a new version, Fleet+ shows a green <b>“🔄 Update available”</b> bar (and a ↑ on the phone pill). Tap <b>Update now</b> and follow the one or two taps it shows. <span class="muted">This works from version 0.11.4 on. Older copies need one manual update below.</span></p>
+<div class="seg" id="updSeg"><button data-k="ios">📱 iPhone / iPad</button><button data-k="android">🤖 Android</button><button data-k="computer">💻 Computer</button></div>
+<div class="upane" id="u-ios"><ol>
+<li>In <b>Safari</b>, tap: <a class="btn" href="https://raw.githubusercontent.com/slipnsliders/fleet-plus/main/downloads/Fleet-Plus.user.js">Update Fleet+ on this phone</a></li>
+<li>Tap the <b>extensions icon</b> in the address bar → <b>Userscripts</b> → <b>Install</b>. That replaces the old version.</li>
+<li>Go back to fleet.kress.com and pull down to reload. ⚙ Settings shows the new version.</li>
+</ol></div>
+<div class="upane" id="u-android"><ol>
+<li>In <b>Firefox</b>, tap: <a class="btn" href="https://raw.githubusercontent.com/slipnsliders/fleet-plus/main/downloads/Fleet-Plus.user.js">Update Fleet+ on this phone</a></li>
+<li>Tampermonkey shows the new version → tap <b>Update</b> (or <b>Install</b>).</li>
+<li>Reload fleet.kress.com.</li>
+</ol></div>
+<div class="upane" id="u-computer"><ol>
+<li>Nothing to do most days: the computer version <b>updates itself</b> every few hours while Chrome is open.</li>
+<li>Want it now? Click the Fleet+ icon in the toolbar (puzzle piece → Fleet+) → <b>Update now</b>, then reload Kress Fleet.</li>
+<li>Stuck on an old version, or there's a red “can't update itself” bar? The folder must be exactly <code>Downloads/Fleet-Plus</code>. Remove Fleet+ in <code>chrome://extensions</code>, download <a href="https://github.com/slipnsliders/fleet-plus/raw/main/downloads/Fleet-Plus.zip">Fleet-Plus.zip</a>, unzip it to <code>Downloads/Fleet-Plus</code>, and click <b>Load unpacked</b> again. Your orders and notes stay.</li>
+</ol></div>
+<p class="muted" style="margin-bottom:0">Your orders, zone names, notes and history stay when you update. <a href="https://github.com/slipnsliders/fleet-plus/blob/main/RELEASE_NOTES.md">What changed in each version</a></p>
+</div>
 
 <h2><span class="n">2</span>Name your zones first (5 minutes)</h2>
 <div class="card">
@@ -188,7 +213,7 @@ const TOUR = [
   [{ phone: 'img/18b-phone-kress-pill-open.jpg', desktop: 'img/16-desktop-kress-chips.jpg' }, 'On any Kress page: Fleet+ shortcuts (on phones, one small pill you can drag)'],
   [{ phone: 'img/17-phone-back-to-kress.jpg', desktop: 'img/17-desktop-back-to-kress.jpg' }, 'Red “Back to Kress” button on every Fleet+ screen'],
 ];
-const V = '0.11.3'; // bump with each release so phones don't show old cached pictures
+const V = '0.11.4'; // bump with each release so phones don't show old cached pictures
 const src = (n, k) => (typeof n === 'string' ? `img/tour/tour-${k}-${n}.jpg` : n[k]) + '?v=' + V;
 const isPhoneUA = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 700;
 let tk = isPhoneUA ? 'phone' : 'desktop'; let ti = 0;
@@ -215,6 +240,9 @@ const ua = navigator.userAgent; let ik = /iPhone|iPad|iPod/.test(ua) || (/Macint
 function showInst() { document.querySelectorAll('#instSeg button').forEach((b) => b.classList.toggle('on', b.dataset.k === ik)); document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('on', p.id === 'p-' + ik)); }
 document.querySelectorAll('#instSeg button').forEach((b) => { b.onclick = () => { ik = b.dataset.k; showInst(); }; });
 showInst();
+let uk = ik; function showUpd() { document.querySelectorAll('#updSeg button').forEach((b) => b.classList.toggle('on', b.dataset.k === uk)); document.querySelectorAll('.upane').forEach((p) => p.classList.toggle('on', p.id === 'u-' + uk)); }
+document.querySelectorAll('#updSeg button').forEach((b) => { b.onclick = () => { uk = b.dataset.k; showUpd(); }; }); showUpd();
+fetch('https://raw.githubusercontent.com/slipnsliders/fleet-plus/main/downloads/version.json?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.json()).then((j) => { document.querySelectorAll('.latestV').forEach((e) => { e.textContent = j.version; }); }).catch(() => { document.querySelectorAll('.latestV').forEach((e) => { e.textContent = 'see Settings → What’s new'; }); });
 
 // ---------- checklist + feedback ----------
 const ZONES = [
