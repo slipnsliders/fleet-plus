@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.13.0';
+  const VERSION = '0.14.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -812,7 +812,9 @@
   // ---------- Go-To: send a mower to a spot (maintenance point, "send to me") ----------
   // Kress portal: { cmd: 119 (GoTo), rtk: { goto: [lat, lng] } } and { cmd: 122 (GoToMarker), gotom: { type, id } }.
   // The portal only offers these on mowers whose Kress capabilities include "goto"; the mower plans its own route on its map.
-  const CMD = { start: 1, pause: 2, home: 3, goTo: 119, goToMarker: 122 };
+  // Portal enum UT: Ping 0, Start 1, Stop 2, Home 3, FollowBorder 4, Lock 5, Unlock 6, PauseOverBorder 8, SafeGoHome 9, StartOnce 10,
+  // BorderCut 101, Resume 102, TransmitPositions 109, GoTo 119, GoToMarker 122.
+  const CMD = { start: 1, pause: 2, home: 3, followBorder: 4, goTo: 119, goToMarker: 122 };
   const MARKER_TYPE = { base_station: 1, recovery_point: 2, magnetic_strip: 3, ball_drop_point: 4, maintenance_point: 5 };
   const canGoTo = (m) => !!(m && Array.isArray(m.caps) && m.caps.includes('goto'));
   /** Kress lists Go-To as coming with a firmware update for this mower. */
@@ -1056,6 +1058,44 @@
     const d = distM(a, b); const k = Math.cos(a[0] * Math.PI / 180); const ang = (Math.atan2((b[1] - a[1]) * k, b[0] - a[0]) * 180 / Math.PI + 360) % 360;
     const dirs = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
     return `${Math.round(d)} m ${dirs[Math.round(ang / 45) % 8]}`;
+  }
+  /** Start mowing these zones now (the portal's Start with zones; no schedule change): { cmd: 1, cut: { z, zo, b } }. */
+  function startZones(api, mower, zones, opts = {}) { return sendMowerCommand(api, mower, { cmd: CMD.start, cut: { z: zones.map(Number), zo: 0, b: 0 } }, opts); }
+  /** Drive to a zone and trace its edge (the portal's Follow border): { cmd: 4, cut: { z } }. */
+  function followBorder(api, mower, zones, opts = {}) { return sendMowerCommand(api, mower, { cmd: CMD.followBorder, cut: { z: zones.map(Number) } }, opts); }
+  /** Where a point sits along a ring: { s: metres along the edge, d: metres from the edge, q: nearest edge point, perim }. */
+  function arcPos(ring, p) {
+    let s = 0; let best = null;
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i]; const b = ring[(i + 1) % ring.length]; const seg = distM(a, b);
+      const q = nearestOnSeg(p, a, b); const d = distM(p, q);
+      if (!best || d < best.d) best = { s: s + distM(a, q), d, q };
+      s += seg;
+    }
+    return Object.assign(best || { s: 0, d: Infinity, q: p }, { perim: s });
+  }
+  /**
+   * Plan a trip along a zone's edge to the edge spot nearest `pt` (works on mowers without Go-To).
+   * → { zone, ring, target (edge spot), s, perim, fromTargetM (how far the stop is from pt), etaMin (worst case, one lap) }
+   */
+  function edgePlan(map, pt) {
+    const r = reachablePoint(map, pt, 400); if (!r.ok) return { ok: false, why: r.why };
+    const z = r.zone; const ring = z.rings.map((x) => x.outer).sort((a, b) => b.length - a.length)[0];
+    const a = arcPos(ring, pt);
+    return { ok: true, zone: z, ring, target: a.q, s: a.s, perim: a.perim, fromTargetM: distM(pt, a.q), etaMin: Math.ceil(a.perim / 0.45 / 60) };
+  }
+  /**
+   * Has a mower following the edge reached (or just passed) the target? prev/cur are arcPos results for two reports.
+   * Near: within `near` m of the target spot. Passed: both reports on the edge and the target lies between them along the shorter way round.
+   */
+  function edgeArrived(plan, prev, cur, near = 5) {
+    if (!cur || cur.d > 8) return false;
+    if (distM(cur.q, plan.target) <= near) return true;
+    if (!prev || prev.d > 8) return false;
+    const P = plan.perim; const fwd = ((cur.s - prev.s) % P + P) % P; const step = Math.min(fwd, P - fwd);
+    if (step > P / 3) return false; // a jump across the zone, not travel along the edge
+    const t1 = ((plan.s - prev.s) % P + P) % P;
+    return fwd <= P - fwd ? t1 <= fwd : (P - t1) % P <= P - fwd;
   }
   /** Stop a mower where it is (the Kress app's Pause button). */
   function stopMower(api, mower, opts = {}) { return sendMowerCommand(api, mower, { cmd: CMD.pause }, opts); }
@@ -1320,6 +1360,10 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.14.0': [
+      '🔁 <b>Send mowers without Go-To, no setup.</b> For KR236/236S and older firmware, the send window now offers <b>Send along the edge</b>: Fleet+ uses Kress’s own Follow border on the zone next to your maintenance point (or you), watches the mower’s position, and presses Stop when it reaches the edge spot nearest the point. No pad, no schedule change. Keep Fleet+ open until it stops; there’s a “cancel &amp; send home” link while it drives.',
+      '🟦 Maintenance pads are now optional and quicker: Send to the pad uses Kress’s Start with just the pad zone instead of a schedule edit.',
+    ],
     '0.13.0': [
       '🟦 <b>Maintenance pads</b> for mowers without Go-To (KR236/236S and older firmware). A wizard walks you through each map: tap where the pad goes, then follow the steps to split a small square off that zone in Kress, name it “Maintenance pad”, and activate. Fleet+ finds it by itself. Then <b>🟦 Send to the pad</b> gives the mower a 30-minute window on just the pad, watches it arrive, and stops it there. Find it under Map → open a map, or More → Maintenance pads.',
       '🔁 When Kress makes a new version of a map, Fleet+ now moves your zone names, maintenance points and pad over to it.',
@@ -1397,7 +1441,7 @@
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
     makeApi, pauseMower, pausePlan, mqttCommand, mqttUsername, MAX_PAUSE_MIN, loadFleet, zoneIdsFor, mowersForMow, parseZoneName, conventionName, normalizeSpoken, resolveZones, describeZone, AREA_WORDS, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
     recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,
-    CMD, MARKER_TYPE, canGoTo, goToAfterUpdate, sendMowerCommand, goToMower, goToMarker, reachablePoint, mapForPoint, rankMowersFor, maintenanceDue, areaM2, squareAt, padCheck, findPadZone, bearingText, stopMower, watchMower, datPos, mapCarryOver,
+    CMD, MARKER_TYPE, canGoTo, goToAfterUpdate, sendMowerCommand, goToMower, goToMarker, reachablePoint, mapForPoint, rankMowersFor, maintenanceDue, areaM2, squareAt, padCheck, findPadZone, bearingText, stopMower, startZones, followBorder, arcPos, edgePlan, edgeArrived, watchMower, datPos, mapCarryOver,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   else G.FleetPlusCore = core;

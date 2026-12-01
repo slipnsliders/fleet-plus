@@ -1,5 +1,5 @@
 {
-"version": "0.13.0",
+"version": "0.14.0",
 "files": [
 {
 "p": "background.js",
@@ -8,8 +8,8 @@
 },
 {
 "p": "core.js",
-"h": "45295f536304d119ca09d5f017ee1038de770356589f31c752449fd2b22253d5",
-"s": 102618
+"h": "4d3efb44bd2db98c34bbfb39dc7aa95c2d87c84709a2ac0aaefe0c807084d9db",
+"s": 106060
 },
 {
 "p": "icon128.png",
@@ -23,7 +23,7 @@
 },
 {
 "p": "manifest.json",
-"h": "f55c855fd795919a3961f678f49518ad5bb3c04ad3c4a12e4eee24e608ad5ab3",
+"h": "6fd23edca2e250764b38ea277b6d3bfaca81e67d082a33bc82515aa21cb4113c",
 "s": 982
 },
 {
@@ -38,8 +38,8 @@
 },
 {
 "p": "ui.js",
-"h": "d7017386391b518895b004f3425cf07e796d4c924422fb7ba2dcbabedf869d76",
-"s": 227955
+"h": "ee5bba69ef1c83773d04e3ad89f8f68ac625a1d5ffed15763b61d3c36591284a",
+"s": 229387
 },
 {
 "p": "updater.js",

@@ -77,7 +77,7 @@ async def main():
     await js("R.querySelector('[data-nav=\"map\"]').click()"); await pg.wait_for_timeout(300)
     await js("R.querySelector('[data-mapfocus=\"70941|5|M1\"]').click()"); await pg.wait_for_timeout(300)
     txt=await js("return R.querySelector('#mpBox').innerText"); assert 'Barn' in txt and 'mapped in Kress' in txt, txt
-    assert 'Go-To is on for Range 1; not yet for Range 2' in txt, txt
+    assert 'Range 2 has no Go-To' in txt, txt
     await js("R.querySelector('[data-mpadd]').click()"); await pg.wait_for_timeout(300)
     assert await js("return !!R.querySelector('.svgwrap.placing') && !!R.querySelector('.placehint')")
     # tap outside a zone (between Tee and Target Greens) → snapped
@@ -101,7 +101,7 @@ async def main():
     # Range 2 has no Go-To: Send disabled, try-anyway link
     await js(f"R.querySelector('[data-sendpt=\"70941|5|M1~{pts[0]['id']}~\"]').click()"); await pg.wait_for_timeout(300)
     await js("const s=R.querySelector('#sendMower'); s.value='B'; s.dispatchEvent(new Event('change'))"); await pg.wait_for_timeout(300)
-    assert await js("return R.querySelector('#sendGo').disabled && !!R.querySelector('#sendTry')")
+    assert await js("return !R.querySelector('#sendGo') && !!R.querySelector('#sendTry') && !!R.querySelector('#sendEdge')")
     await js("R.querySelector('#closeModal').click()"); await pg.wait_for_timeout(200)
     # Kress marker → cmd 122
     await js("R.querySelector('[data-sendpt=\"70941|5|M1~k:7~\"]').click()"); await pg.wait_for_timeout(300)

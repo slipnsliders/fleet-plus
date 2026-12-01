@@ -11,6 +11,7 @@ EXTRA={}; PUTS={}; ALIAS={}; HIDDEN=set()
 def mapdetail(mid):
     d=_md(ALIAS.get(mid,mid)); d['map']['id']=mid; d['map']['name']=M[mid]['name']
     for z in EXTRA.get(mid,[]): d['layers']['boundaries'][0]['zones'].append(z)
+    d['layers']['markers'].append({"id":7,"type":"maintenance_point","name":"Barn","record":[43.7598,-111.1102]})
     if mid in PUTS: d['schedule']=PUTS[mid]
     return d
 TRIP={'on':False,'pad':None}
@@ -36,8 +37,8 @@ async def broker(ws):
         if t==1: ws.send(bytes([0x20,2,0,0]))
         elif t==8:
             topic,_=s(2); st['sub']=topic; ws.send(bytes([0x90,3,body[0],body[1],0]))
-            if TRIP['on'] and '/B/' in topic and TRIP['pad']:
-                for pos in ([43.7601,-111.1099],TRIP['pad']):
+            if TRIP['on'] and '/B/' in topic and TRIP.get('seq'):
+                for pos in TRIP['seq']:
                     ws.send(pkt(3,0,mstr(topic.encode())+list(json.dumps({"dat":{"ls":7,"modules":{"4G":{"gps":{"coo":pos}}}}}).encode())))
         elif t==3:
             topic,off=s(0); pid=body[off:off+2]; msg=json.loads(body[off+2:].decode()); SEEN['pubs'].append((topic,msg))
@@ -119,18 +120,37 @@ async def main():
     main=await js("return R.querySelector('.main').innerText + (R.querySelector('.banner')||{}).innerText"); 
     st=await pg.evaluate("()=>JSON.parse(localStorage.getItem('fleetplus.v2'))"); assert '70941|5|M3' in st['pads'] and '70941|5|M1' not in st['pads'], st['pads'].keys()
     assert st['pads']['70941|5|M3']['status']=='ready', st['pads']
-    # send Range 2 (no Go-To) to the pad from its panel
-    TRIP['on']=True; TRIP['pad']=c
+    # send Range 2 (no Go-To) to the pad from its panel: Start with the pad zone, watch, stop
+    TRIP['on']=True; TRIP['seq']=[[43.7601,-111.1099],c]
     await js("R.querySelector('[data-nav=\"overview\"]').click()"); await pg.wait_for_timeout(300)
     await js("R.querySelector('.mrow[data-mower=\"B\"]').click()"); await pg.wait_for_timeout(300)
     assert await js("return !!R.querySelector('[data-sendpad]')"), await js("return R.querySelector('.drawer').innerText.slice(0,800)")
-    await js("R.querySelector('[data-sendpad]').click()"); await pg.wait_for_timeout(400)
-    await pg.screenshot(path='test/demo/20d-desktop-pad-send-confirm.png')
-    await js("R.querySelector('#confirm').click()"); await pg.wait_for_timeout(4000)
-    assert SEEN.get('puts'), 'schedule edit sent'
-    slots=[x for x in PUTS['M3']['slots'] if x['product_item']=='B' and 9 in x['zones']]; assert slots, PUTS['M3']['slots'][-3:]
-    stops=[m for t,m in SEEN['pubs'] if '/B/' in t and m.get('cmd')==2]; assert stops, SEEN['pubs'][-3:]
-    ban=await js("return [...R.querySelectorAll('.banner')].map(b=>b.innerText).join(' | ')"); assert 'is at Maintenance pad and stopped' in ban, ban
+    n=len(SEEN['pubs']); await js("R.querySelector('[data-sendpad]').click()"); await pg.wait_for_timeout(4000)
+    mine=[m for t,m in SEEN['pubs'][n:] if '/B/' in t]; assert mine and mine[0]['cmd']==1 and mine[0]['cut']=={'z':[9],'zo':0,'b':0}, mine
+    assert any(m.get('cmd')==2 for m in mine), mine
+    assert not SEEN.get('puts'), 'no schedule edit'
+    ban=await js("return [...R.querySelectorAll('.banner')].map(b=>b.innerText).join(' | ')"); assert 'Range 2 stopped' in ban, ban
+    # along the edge (no pad needed): Kress point Barn → Follow border on Tee, stop at the edge spot nearest Barn
+    import math
+    zr=blob(43.7600,-111.1100,0.0006*0.95); barn=(43.7598,-111.1102); k=math.cos(math.radians(43.76))
+    best=None
+    for i in range(len(zr)):
+        a_,b_=zr[i],zr[(i+1)%len(zr)]; ax,ay,bx,by,px,py=a_[1]*k,a_[0],b_[1]*k,b_[0],barn[1]*k,barn[0]
+        dx,dy=bx-ax,by-ay; t=max(0,min(1,((px-ax)*dx+(py-ay)*dy)/(dx*dx+dy*dy))); q=(ay+t*dy,(ax+t*dx)/k); d=(q[0]-py)**2+((q[1]-barn[1])*k)**2
+        if best is None or d<best[0]: best=(d,q)
+    tgt=list(best[1]); TRIP['seq']=[[43.7601,-111.1099],tgt]
+    await js("R.querySelector('[data-nav=\"map\"]').click()"); await pg.wait_for_timeout(300)
+    await js("R.querySelector('[data-mapfocus=\"70941|5|M3\"]').click()"); await pg.wait_for_timeout(300)
+    await js("R.querySelector('[data-sendpt=\"70941|5|M3~k:7~\"]').click()"); await pg.wait_for_timeout(300)
+    await js("const s=R.querySelector('#sendMower'); s.value='B'; s.dispatchEvent(new Event('change'))"); await pg.wait_for_timeout(300)
+    mt=await js("return R.querySelector('.modal').innerText"); assert 'Along the edge' in mt and 'Tee' in mt, mt[:600]
+    await pg.screenshot(path='test/demo/21a-desktop-send-along-edge.png')
+    n=len(SEEN['pubs']); await js("R.querySelector('#sendEdge').click()"); await pg.wait_for_timeout(4000)
+    mine=[m for t,m in SEEN['pubs'][n:] if '/B/' in t]; assert mine and mine[0]['cmd']==4 and mine[0]['cut']=={'z':[1]}, mine
+    assert any(m.get('cmd')==2 for m in mine), mine
+    ban=await js("return [...R.querySelectorAll('.banner')].map(b=>b.innerText).join(' | ')"); assert 'Range 2 stopped about' in ban and 'Barn' in ban, ban
+    st=await pg.evaluate("()=>JSON.parse(localStorage.getItem('fleetplus.v2'))"); assert [t['status'] for t in st['trips']]==['arrived','arrived'], st['trips']
+    await pg.screenshot(path='test/demo/21b-desktop-edge-arrived.png')
     print('pad errors', errs); assert not errs
     await b.close(); print('pad ui ok')
 asyncio.run(main())

@@ -19,14 +19,14 @@
   const rawLoad = async () => { try { if (hasChrome) return (await chrome.storage.local.get(KEY))[KEY] || {}; return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
   const rawSave = async (v) => { try { if (hasChrome) await chrome.storage.local.set({ [KEY]: v }); else localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* blocked */ } };
   const FEATURE_DEFAULTS = { weather: true, history: true, stack: true, chips: true };
-  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, fabMini: false, fabPos: null, latestVer: null, latestAt: 0, problemsOnly: false, zoneAliases: {}, zoneLabels: {}, irrigation: null, issueLog: {}, spotFixes: [], service: {}, runner: null, tourDone: false, mpoints: {}, pads: {}, mapNames: {} };
+  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, fabMini: false, fabPos: null, latestVer: null, latestAt: 0, problemsOnly: false, zoneAliases: {}, zoneLabels: {}, irrigation: null, issueLog: {}, spotFixes: [], service: {}, runner: null, tourDone: false, mpoints: {}, pads: {}, mapNames: {}, trips: [] };
   const feat = (k) => (S.features && k in S.features ? S.features[k] : FEATURE_DEFAULTS[k]) !== false;
   let S = Object.assign({}, DEFAULTS);
   let mapsDirty = false;
   /** Save without clobbering what the background worker wrote meanwhile. */
   async function persist() {
     const fresh = Object.assign({}, DEFAULTS, await rawLoad());
-    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, fabMini: !!S.fabMini, fabPos: S.fabPos || null, latestVer: S.latestVer || null, latestAt: S.latestAt || 0, problemsOnly: !!S.problemsOnly, zoneAliases: S.zoneAliases || {}, zoneLabels: S.zoneLabels || {}, irrigation: S.irrigation || null, issueLog: S.issueLog || {}, spotFixes: S.spotFixes || [], service: S.service || {}, runner: S.runner || null, tourDone: !!S.tourDone, mpoints: S.mpoints || {}, pads: S.pads || {}, mapNames: S.mapNames || {} });
+    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, fabMini: !!S.fabMini, fabPos: S.fabPos || null, latestVer: S.latestVer || null, latestAt: S.latestAt || 0, problemsOnly: !!S.problemsOnly, zoneAliases: S.zoneAliases || {}, zoneLabels: S.zoneLabels || {}, irrigation: S.irrigation || null, issueLog: S.issueLog || {}, spotFixes: S.spotFixes || [], service: S.service || {}, runner: S.runner || null, tourDone: !!S.tourDone, mpoints: S.mpoints || {}, pads: S.pads || {}, mapNames: S.mapNames || {}, trips: (S.trips || []).slice(-30) });
     out.history = C.mergeHistory(fresh.history, S.history);
     const evs = {}; [...(fresh.events || []), ...(S.events || [])].forEach((e) => { evs[e.at + e.text] = e; });
     out.events = Object.values(evs).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 200);
@@ -51,7 +51,6 @@
   let schedDay = 0; let issuesAll = false;
   let trk = { map: '', mower: '', days: 30, status: 'all', sel: null, open: null, fixOpen: null }; // stuck tracker filters
   let padWiz = null; // { map, step: 1|2|3, center, size, rot, found, msg }
-  const padWatch = {}; // order id → { signal, mower, started }
   let mpPlace = null; let mpPending = null; // maintenance point: map being placed on / spot waiting for a name
   let wx = null; let wxAt = 0; let wxErr = null; let modal = null; let scrollToDraft = false;
   const isPhone = () => window.innerWidth < 820;
@@ -483,6 +482,7 @@
     if (banner) h += `<div class="banner ${banner.cls}">${esc(banner.text)} <a href="#" id="dismiss" style="float:right">✕</a></div>`;
     if (loadError) h += `<div class="banner bad">${esc(loadError)}</div>`;
     h += updateBanner();
+    if (fleet) tripsActive().forEach((t) => { const w = tripWatch[t.id]; h += `<div class="banner">${t.kind === 'pad' ? '🟦' : '🔁'} <b>${esc(t.name)}</b> is heading to ${esc(t.label)}${t.kind === 'edge' ? ` along the edge of ${esc(t.zoneName)}` : ''}. ${w ? `Watching (${w.reports} position report${w.reports === 1 ? '' : 's'})` : 'Reconnecting…'}; Fleet+ stops it when it gets there. <a href="#" data-tripcancel="${esc(t.id)}~">stop watching</a> · <a href="#" data-tripcancel="${esc(t.id)}~home">cancel &amp; send home</a></div>`; });
     if (updProblem) h += `<div class="banner bad">⚠ Fleet+ can’t update itself: ${esc(updProblem)} <a href="https://github.com/slipnsliders/fleet-plus/blob/main/BETA.md#install" target="_blank" rel="noopener">How to fix</a></div>`;
     if (runnerOn() && runnerEngine) Object.entries(runnerEngine.maps || {}).filter(([, v]) => v.conflict).forEach(([k, v]) => {
       h += `<div class="banner bad">☁ <b>${esc(v.mapName)}</b>: ${esc(v.conflict)}<div class="row" style="margin-top:8px"><button class="btn danger sm" data-rforce="${esc(k)}">Overwrite with Fleet+ version</button><button class="btn ghost sm" data-rforget="${esc(k)}">Keep the Kress version</button></div></div>`;
@@ -565,7 +565,7 @@
         <div>Work hours<b>${m.workHrs != null ? m.workHrs.toLocaleString() : '—'}</b></div><div>Charge cycles<b>${m.cycles != null ? m.cycles : '—'}</b></div>
         <div>Distance<b>${m.distanceKm != null ? m.distanceKm.toLocaleString() + ' km' : '—'}</b></div><div>Firmware<b style="font-size:12px">${esc(m.fw || '—')}</b></div></div>
       ${map ? `<div style="margin:6px 0">${svgMap(map, { width: 420, labels: false, clusters: C.clusterStuck((S.history || []).filter((e) => e.u === m.uuid), fleet), only: m.uuid })}</div>` : ''}
-      ${map ? `<h2>🔧 Send it somewhere</h2>${(() => { const d = C.maintenanceDue(m); return d ? `<div style="margin-bottom:6px"><span class="pill ${d.level === 'due' ? 'bad' : 'warn'}">${esc(d.text)}</span></div>` : ''; })()}<div class="row" style="flex-wrap:wrap;gap:6px">${sendButtons(m)}<button class="btn ghost sm" data-sendme="${esc(map.key)}~${esc(m.uuid)}">📍 To me</button><button class="btn ghost sm" data-showmap="${esc(map.key)}">+ Maintenance point</button></div>${C.canGoTo(m) ? '' : C.goToAfterUpdate(m) ? `<div class="muted" style="margin-top:4px">⬆ Go-To comes with a firmware update for this mower. Update it in Kress, then refresh.</div>` : `<div class="muted" style="margin-top:4px">Kress hasn’t switched on Go-To for this mower yet; Send lights up when it does.</div>`}` : ''}
+      ${map ? `<h2>🔧 Send it somewhere</h2>${(() => { const d = C.maintenanceDue(m); return d ? `<div style="margin-bottom:6px"><span class="pill ${d.level === 'due' ? 'bad' : 'warn'}">${esc(d.text)}</span></div>` : ''; })()}<div class="row" style="flex-wrap:wrap;gap:6px">${sendButtons(m)}<button class="btn ghost sm" data-sendme="${esc(map.key)}~${esc(m.uuid)}">📍 To me</button><button class="btn ghost sm" data-showmap="${esc(map.key)}">+ Maintenance point</button></div>${C.canGoTo(m) ? '' : `<div class="muted" style="margin-top:4px">No Go-To${C.goToAfterUpdate(m) ? ' yet (comes with a firmware update)' : ''}: Fleet+ sends it along the zone edge and stops it at the spot.</div>`}` : ''}
       <h2>Schedule</h2>${slots.length ? `<ul>${slots.map((s) => `<li>${C.DAYNAMES[s.day]} ${C.minToClock(s.startMin)}–${C.minToClock(s.startMin + s.durMin)}${s.zones.length ? ' · ' + esc(s.zones.map((z) => zname(m, z)).join(', ')) : ''}</li>`).join('')}</ul>` : '<div class="muted">No schedule.</div>'}
       <h2>📝 Notes</h2>${((S.notes || {})[m.uuid] || []).slice().sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || new Date(b.at) - new Date(a.at)).map((n) => `<div class="note"><span>${n.pin ? '📌 ' : ''}${esc(n.text)}<br><small class="muted">${esc(new Date(n.at).toLocaleDateString())}${n.by ? ' · ' + esc(n.by) : ''}</small></span><button data-pinnote="${esc(n.id)}" title="Pin to top">📌</button><button data-delnote="${esc(n.id)}" title="Delete">✕</button></div>`).join('') || '<div class="muted">No notes. Blade guard, wheel wear, where it likes to get stuck…</div>'}
       <div class="row" style="margin-top:6px"><input id="noteText" placeholder="Add a note" style="flex:1"><button class="btn ghost sm" data-addnote="${esc(m.uuid)}">Add</button></div>
@@ -679,10 +679,8 @@
     const ok = mowers.filter((m) => C.canGoTo(m));
     if (!mowers.length) return '<div class="muted">No mowers on this map.</div>';
     if (ok.length === mowers.length) return '';
-    const upd = mowers.filter((m) => C.goToAfterUpdate(m));
-    if (upd.length) return `<div class="infobox">⬆ <b>Go-To comes with a firmware update</b> for ${esc(upd.map((m) => m.name).join(', '))}: Kress lists it as available. Update ${upd.length > 1 ? 'them' : 'it'} in Kress (Devices &amp; firmware) and Send lights up.${ok.length ? ` Already on for ${esc(ok.map((m) => m.name).join(', '))}.` : ''}</div>`;
-    if (!ok.length) return `<div class="infobox">ℹ Kress hasn’t switched on <b>Go-To</b> for ${mowers.length > 1 ? 'the mowers on this map' : esc(mowers[0].name)} yet (it isn’t in ${mowers.length > 1 ? 'their' : 'its'} Kress features list). Points are saved now, and <b>Send</b> lights up by itself when Kress adds it in a firmware update.</div>`;
-    return `<div class="muted">Go-To is on for ${esc(ok.map((m) => m.name).join(', '))}; not yet for ${esc(mowers.filter((m) => !C.canGoTo(m)).map((m) => m.name).join(', '))}.</div>`;
+    const no = mowers.filter((m) => !C.canGoTo(m));
+    return `<div class="muted" style="margin:4px 0">${ok.length ? `Go-To: ${esc(ok.map((m) => m.name).join(', '))} drive straight there. ` : ''}${esc(no.map((m) => m.name).join(', '))} ${no.length > 1 ? 'have' : 'has'} no Go-To, so Fleet+ sends ${no.length > 1 ? 'them' : 'it'} along the zone edge with Kress’s Follow border and stops ${no.length > 1 ? 'them' : 'it'} at the spot nearest the point. Put points just off a zone edge (shop door, wash pad) and that lands close.</div>`;
   }
   function renderMPoints(mp) {
     const pts = mpointsFor(mp.key); const kp = kressPoints(mp); const ms = fleet.mowers.filter((m) => m.map === mp.key);
@@ -731,22 +729,23 @@
     const dist = (d) => (d === Infinity ? '' : d < 1000 ? ` · ${Math.round(d)} m away` : ` · ${(d / 1000).toFixed(1)} km away`);
     const zoom = [o.pt, ...(o.me ? [o.me.p] : []), ...(m && m.gps ? [m.gps] : [])];
     const where = C.placeName(o.map, o.pt);
-    let h = `<div class="sendmap" style="margin:-4px 0 8px">${svgMap(o.map, { width: 420, labels: true, target: o.pt, me: o.me, zoomTo: zoom, minZoom: 0.12, only: m && m.uuid })}</div>`;
+    const edgeSpot = m && !can ? (C.edgePlan(o.map, o.pt).target || null) : null;
+    let h = `<div class="sendmap" style="margin:-4px 0 8px">${svgMap(o.map, { width: 420, labels: true, target: o.pt, me: o.me, pending: edgeSpot, zoomTo: edgeSpot ? [...zoom, edgeSpot] : zoom, minZoom: 0.12, only: m && m.uuid })}</div>`;
     if (o.me) {
       h += `<p style="margin:0 0 6px">${o.r && !o.r.inside ? `You’re outside the mowing area (cart path, rough edge or a no-go), so it stops at the nearest mowable spot: <b>${Math.round(o.r.movedM)} m from you</b> in <b>${esc(o.r.zone.name)}</b>.` : `You’re in <b>${esc(where || o.map.name)}</b>. It drives to where you’re standing.`}</p>`;
       if (o.me.acc > 15) h += `<p class="muted" style="margin:0 0 6px">Your phone’s location is only good to about ${Math.round(o.me.acc)} m right now. Step into the open and tap <a href="#" id="sendRelocate">find me again</a>.</p>`;
     }
     h += `<label class="muted">Mower</label><select id="sendMower" style="width:100%;margin:4px 0 8px">${ranked.map((x) => `<option value="${esc(x.m.uuid)}" ${x.m.uuid === o.mower ? 'selected' : ''}>${esc(x.m.name)} · ${esc(C.statusText(x.m))}${x.m.battery != null ? ' ' + x.m.battery + '%' : ''}${dist(x.distM)}${x.m.online ? '' : ' (offline)'}${C.canGoTo(x.m) ? '' : C.goToAfterUpdate(x.m) ? ' (Go-To after firmware update)' : ' (no Go-To yet)'}</option>`).join('')}</select>`;
     if (m && !m.online) h += `<div class="infobox">${esc(m.name)} is offline, so it can’t get the command.</div>`;
-    else if (!can && C.goToAfterUpdate(m)) h += `<div class="infobox">⬆ Go-To comes with a firmware update for ${esc(m.name)} (Kress lists it as available on firmware ${esc(m.fw || '?')}). Update it in Kress → Devices &amp; firmware, then refresh Fleet+.</div>`;
-    else if (!can) h += `<div class="infobox">ℹ Kress hasn’t switched on Go-To for ${esc(m.name)} yet (it isn’t in its Kress features list, firmware ${esc(m.fw || '?')}). The Kress portal hides its own Go-To button for it too. You can <a href="#" id="sendTry">try it anyway</a> while you’re watching the mower; it will most likely ignore it.</div>`;
-    h += `<p style="margin:8px 0">${esc(m ? m.name : 'The mower')} stops what it’s doing and drives itself to <b>${esc(o.me ? 'you' : o.label)}</b>${where && !o.me ? ` (${esc(where)})` : ''}, finding its own way on ${esc(o.map.name)}. When you’re done with it, press <b>Home</b> or <b>Start</b> in Kress.</p>`;
-    const pd = padFor(o.map.key); const pz = pd && o.map.zones.find((z) => z.id === pd.zoneId);
-    if (m && m.online && !can) {
-      if (!o.me && pz) h += `<div class="padalt"><b>🟦 Use the maintenance pad instead</b> (works without Go-To): Fleet+ gives ${esc(m.name)} a 30-minute mowing window on just <b>${esc(pz.name)}</b>, watches it drive there, and stops it on the pad. Keep Fleet+ open until it arrives. <div class="row" style="margin-top:6px"><button class="btn sm" id="sendPad">🟦 Send to the pad</button></div></div>`;
-      else if (o.me && o.r && o.r.zone) h += `<div class="padalt"><b>Rough version</b> (works without Go-To): Fleet+ sends ${esc(m.name)} to mow <b>${esc(o.r.zone.name)}</b> and stops it when it comes within about 10 m of you. Keep Fleet+ open. <div class="row" style="margin-top:6px"><button class="btn sm" id="sendZone">Send it to ${esc(o.r.zone.name)}</button></div></div>`;
-      else if (!o.me && !pz) h += `<div class="muted" style="margin:6px 0">No Go-To? Set up a <a href="#" data-padsetup="${esc(o.map.key)}">🟦 maintenance pad</a> on this map and Fleet+ can still send it there.</div>`;
+    else if (!can) {
+      if (m.errorCode) h += `<div class="infobox">${esc(m.name)} is showing an error (${esc(C.ERROR_HINT[m.errorCode] || 'error ' + m.errorCode)}). Clear it in Kress first or it won’t move.</div>`;
+      const ep = C.edgePlan(o.map, o.pt); const pd = padFor(o.map.key); const pz = pd && o.map.zones.find((z) => z.id === pd.zoneId);
+      h += `<div class="muted" style="margin:4px 0">${esc(m.name)} has no Go-To${C.goToAfterUpdate(m) ? ' yet (it comes with a firmware update)' : ''}, so Fleet+ uses Kress’s own Start / Follow border and stops it when it gets there.</div>`;
+      if (ep.ok) h += `<div class="padalt"><b>🔁 Along the edge</b> (no setup): ${esc(m.name)} follows the edge of <b>${esc(ep.zone.name)}</b> (Kress’s Follow border). Fleet+ watches it and stops it at the edge spot nearest ${esc(o.me ? 'you' : o.label)}${ep.fromTargetM >= 2 ? `, about ${Math.round(ep.fromTargetM)} m from ${o.me ? 'you' : 'it'}` : ''}. Worst case about ${ep.etaMin} min (one lap). Keep Fleet+ open until it stops.${ep.fromTargetM > 25 ? ` <span class="pill warn">${Math.round(ep.fromTargetM)} m away</span> A maintenance point near a zone edge works best.` : ''}<div class="row" style="margin-top:6px"><button class="btn sm" id="sendEdge">🔁 Send along the edge</button></div></div>`;
+      if (pz && !o.me) h += `<div class="padalt"><b>🟦 To the maintenance pad</b>: ${esc(m.name)} starts mowing just <b>${esc(pz.name)}</b> (Kress’s Start with that zone) and Fleet+ stops it as soon as it’s on the pad.<div class="row" style="margin-top:6px"><button class="btn ghost sm" id="sendPad">🟦 Send to the pad</button></div></div>`;
+      h += `<div class="muted" style="margin:4px 0"><a href="#" id="sendTry">Try Go-To anyway</a> (test only, while you can see the mower)</div>`;
     }
+    if (m && !can) return h + (o.me ? '<div class="row"><button class="btn ghost" id="sendRelocate2">Find me again</button></div>' : '');
     h += `<div class="row"><button class="btn" id="sendGo" ${m && m.online && can ? '' : 'disabled'}>${o.me ? '📍 Send it to me' : '🔧 Send it'}</button>${o.me ? '<button class="btn ghost" id="sendRelocate2">Find me again</button>' : ''}</div>`;
     return h;
   }
@@ -805,7 +804,7 @@
   function renderPads() {
     if (padWiz && fleet.maps[padWiz.map]) return renderPadWizard();
     const maps = mapsInScope();
-    let h = `<div class="card"><b style="font-size:16px">🟦 Maintenance pads</b><p class="muted" style="margin:6px 0 0">A pad is a small square zone (about 5 × 5 m) at your shop, wash pad or service spot, one per map. Mowers <b>without Go-To</b> (KR236/236S and older firmware) can still be sent there: Fleet+ gives the mower a short mowing window on just the pad, watches it arrive, and stops it. You draw the pad in Kress yourself, in a few minutes; this walks you through it, map by map.</p></div>`;
+    let h = `<div class="card"><b style="font-size:16px">🟦 Maintenance pads</b><p class="muted" style="margin:6px 0 0"><b>Optional.</b> Mowers without Go-To can already be sent to any maintenance point: Fleet+ runs them along the zone edge (Kress’s Follow border) and stops them at the nearest edge spot. A pad gets them right onto the spot: a small square zone (about 5 × 5 m) at your shop or wash pad, one per map. Fleet+ starts the mower on just that zone and stops it the moment it’s on it. You draw the pad in Kress yourself; this walks you through it.</p></div>`;
     h += maps.map((mp) => { const st = padStatus(mp); return `<div class="card row" style="flex-wrap:wrap;gap:8px"><div style="flex:1;min-width:200px"><b>${esc(mp.name)}</b> <span class="muted">${esc(mp.locationName)}</span><div style="margin-top:4px"><span class="pill ${st.cls}">${esc(st.text)}</span></div></div><button class="btn ${st.k === 'ready' ? 'ghost' : ''} sm" data-padsetup="${esc(mp.key)}">${st.k === 'ready' ? 'Redo' : st.k === 'planned' ? 'Continue' : 'Set up'}</button>${st.k === 'ready' ? `<button class="btn ghost sm" data-padclear="${esc(mp.key)}">Remove</button>` : ''}</div>`; }).join('');
     return h;
   }
@@ -860,38 +859,66 @@
     S.pads[key] = Object.assign({}, S.pads[key], { status: 'ready', zoneId: hit.zone.id, areaM2: hit.areaM2, foundAt: new Date().toISOString() });
     logEvent(`Maintenance pad ready on ${mp.name}: ${hit.zone.name}`); await persist(); w.step = 3; w.msg = null; render();
   }
-  /** Send a mower without Go-To by giving it a short mowing window on one zone, then stop it when it gets there. */
-  function sendViaZone(o, zone, mode) {
+  // ---------- Trips for mowers without Go-To: Kress's own Follow border / Start with a zone, then Stop when it gets there ----------
+  const tripWatch = {}; // trip id → { signal, reports, last }
+  async function startTrip(o, kind) {
     const m = mowerByUuid(o.mower); if (!m) return;
-    const now = new Date(); const end = new Date(now.getTime() + 30 * 60000);
-    const order = { raw: mode === 'pad' ? `Send ${m.name} to the maintenance pad` : `Send ${m.name} to ${zone.name} (to me)`, action: 'mow', category: null, reason: mode === 'pad' ? 'maintenance pad' : 'send to me', notes: [], understood: true,
-      targets: { all: false, names: [m.name], models: [], zones: [], zoneNames: [zone.name], owners: [], zoneRefs: [{ map: o.map.key, id: zone.id, name: zone.name }] },
-      start: now.toISOString(), end: end.toISOString(), apply: true, scopeOwner: S.scopeOwner || '', id: 'o' + Date.now().toString(36), created: now.toISOString(), author: S.author,
-      trip: { uuid: m.uuid, mode, zoneId: zone.id, map: o.map.key, me: o.me ? o.me.p : null, label: mode === 'pad' ? zone.name : 'you' } };
-    const next = JSON.parse(JSON.stringify(S)); next.orders.push(order); modal = null;
-    preview(next, { title: mode === 'pad' ? `Send ${m.name} to the pad?` : `Send ${m.name} toward you?`, subtitle: `${m.name} gets a 30-minute mowing window on just ${zone.name}. Fleet+ watches it drive there and stops it ${mode === 'pad' ? 'on the pad' : 'when it’s within about 10 m of you'}. Keep Fleet+ open until it arrives. Its schedule goes back to normal at ${C.fmtTime(end)}.`, okLabel: 'Confirm & send', done: `Sent ${m.name}. Fleet+ is watching for it to arrive.` });
+    let trip;
+    if (kind === 'edge') {
+      const ep = C.edgePlan(o.map, o.pt); if (!ep.ok) { toast(ep.why); return; }
+      trip = { kind, zoneId: ep.zone.id, zoneName: ep.zone.name, target: ep.target, s: ep.s, perim: ep.perim, fromTargetM: Math.round(ep.fromTargetM), until: Date.now() + Math.max(20, ep.etaMin * 2 + 10) * 60000 };
+    } else {
+      const pd = padFor(o.map.key); const z = pd && o.map.zones.find((x) => x.id === pd.zoneId); if (!z) return;
+      trip = { kind: 'pad', zoneId: z.id, zoneName: z.name, until: Date.now() + 30 * 60000 };
+    }
+    Object.assign(trip, { id: 't' + Date.now().toString(36), uuid: m.uuid, name: m.name, map: o.map.key, label: o.me ? 'you' : (o.label || trip.zoneName), want: o.pt || null, status: 'starting', at: new Date().toISOString() });
+    modal = null; busy = true; render();
+    try {
+      const r = kind === 'edge' ? await C.followBorder(api, m, [trip.zoneId]) : await C.startZones(api, m, [trip.zoneId]);
+      if (!r.acked) throw new Error('Kress didn’t confirm the command');
+      trip.status = 'driving'; trip.firstStatus = r.status;
+      S.trips = [...(S.trips || []), trip]; logEvent(`Sent ${m.name} to ${trip.label} (${kind === 'edge' ? 'along the edge of ' : 'pad '}${trip.zoneName})`);
+      banner = { cls: 'ok', text: `${kind === 'edge' ? '🔁' : '🟦'} ${m.name} is on its way${kind === 'edge' ? ` along the edge of ${trip.zoneName}` : ` to ${trip.zoneName}`}. Fleet+ stops it when it gets there; keep Fleet+ open.` };
+      await persist();
+    } catch (e) { banner = { cls: 'bad', text: `Couldn’t send ${m.name}: ${e.message}` }; }
+    busy = false; render(); ensureTripWatches();
   }
-  /** Keep a watch running for every active trip order (after sending, and after a reload). */
+  function tripsActive() { return (S.trips || []).filter((t) => t.status === 'driving' && t.until > Date.now()); }
   function ensureTripWatches() {
     if (!fleet) return;
-    (S.orders || []).filter((o) => o.trip && !o.cancelled && !o.trip.done && C.orderStatus(o) === 'active').forEach((o) => {
-      if (padWatch[o.id]) return;
-      const m = mowerByUuid(o.trip.uuid); const mp = fleet.maps[o.trip.map]; if (!m || !mp) return;
-      const z = mp.zones.find((x) => x.id === o.trip.zoneId);
-      const arrived = (p) => !!p && (o.trip.mode === 'pad' ? !!z && C.inShape(p, z.rings) : !!o.trip.me && C.distM(p, o.trip.me) <= 10);
-      const signal = {}; padWatch[o.id] = { signal, mower: m.name, started: Date.now() };
-      C.watchMower(api, m, (dat) => arrived(C.datPos(dat)), { signal, timeoutMs: Math.max(60000, new Date(o.end) - Date.now()) }).then(async (res) => {
-        delete padWatch[o.id];
-        const ord = (S.orders || []).find((x) => x.id === o.id); if (!ord || ord.cancelled) return;
+    (S.trips || []).filter((t) => t.status === 'driving' && t.until <= Date.now()).forEach((t) => { t.status = 'timeout'; });
+    tripsActive().forEach((t) => {
+      if (tripWatch[t.id]) return;
+      const m = mowerByUuid(t.uuid); const mp = fleet.maps[t.map]; if (!m || !mp) return;
+      const z = mp.zones.find((x) => x.id === t.zoneId); if (!z) return;
+      const ring = z.rings.map((x) => x.outer).sort((a, b) => b.length - a.length)[0];
+      const plan = { target: t.target, s: t.s, perim: t.perim };
+      let prev = null; const signal = {}; const w = tripWatch[t.id] = { signal, reports: 0, last: null };
+      const test = (dat) => {
+        const p = C.datPos(dat); if (!p) return false; w.reports++; w.last = p;
+        if (t.kind === 'pad') return C.inShape(p, z.rings);
+        const cur = C.arcPos(ring, p); const hit = C.edgeArrived(plan, prev, cur); prev = cur; return hit;
+      };
+      C.watchMower(api, m, test, { signal, timeoutMs: t.until - Date.now() }).then(async (res) => {
+        delete tripWatch[t.id];
+        const tr = (S.trips || []).find((x) => x.id === t.id); if (!tr || tr.status !== 'driving') return;
         if (res.arrived) {
-          let stopped = false; try { const r = await C.stopMower(api, m); stopped = r.acked; } catch (e) { /* reported below */ }
-          ord.trip.done = 'arrived'; ord.trip.at = new Date().toISOString(); ord.trip.stopped = stopped;
-          banner = { cls: stopped ? 'ok' : 'warn', text: stopped ? `🟦 ${m.name} is at ${o.trip.label} and stopped. Press Home or Start in Kress when you’re done.` : `🟦 ${m.name} reached ${o.trip.label}, but the stop command wasn’t confirmed. It may finish the zone and head home.` };
-          logEvent(`${m.name} arrived at ${o.trip.label}${stopped ? ' and stopped' : ' (stop not confirmed)'}`);
-        } else { ord.trip.done = 'timeout'; banner = { cls: 'warn', text: `${m.name} didn’t report reaching ${o.trip.label} (${res.reports} position report${res.reports === 1 ? '' : 's'} seen). It goes back to its normal schedule at ${C.fmtTime(new Date(o.end))}.` }; }
+          let stopped = false; try { stopped = (await C.stopMower(api, m)).acked; } catch (e) { /* below */ }
+          tr.status = 'arrived'; tr.stopped = stopped; tr.doneAt = new Date().toISOString();
+          const off = w.last && tr.want ? Math.round(C.distM(w.last, tr.want)) : null;
+          banner = { cls: stopped ? 'ok' : 'warn', text: stopped ? `✅ ${m.name} stopped${off != null ? ` about ${off} m from ${tr.label}` : ` at ${tr.label}`}. Press Home or Start in Kress when you’re done.` : `${m.name} reached ${tr.label}, but the stop wasn’t confirmed. It may carry on and head home.` };
+          logEvent(`${m.name} reached ${tr.label}${stopped ? ' and stopped' : ' (stop not confirmed)'}`);
+        } else { tr.status = 'timeout'; banner = { cls: 'warn', text: `Stopped watching ${m.name}: it didn’t report reaching ${tr.label} (${res.reports} position report${res.reports === 1 ? '' : 's'} seen). It carries on with what Kress told it.` }; }
         await persist(); render();
-      }).catch((e) => { delete padWatch[o.id]; banner = { cls: 'warn', text: `Couldn’t keep watching ${m.name}: ${e.message}` }; render(); });
+      }).catch((e) => { delete tripWatch[t.id]; banner = { cls: 'warn', text: `Couldn’t keep watching ${m.name}: ${e.message}` }; render(); });
     });
+  }
+  async function cancelTrip(id, home) {
+    const t = (S.trips || []).find((x) => x.id === id); if (!t) return;
+    const w = tripWatch[id]; if (w && w.signal.stop) w.signal.stop(); t.status = 'cancelled';
+    const m = mowerByUuid(t.uuid);
+    if (home && m) { try { await C.sendMowerCommand(api, m, { cmd: C.CMD.home }); banner = { cls: 'ok', text: `Sent ${m.name} home.` }; } catch (e) { banner = { cls: 'bad', text: `Couldn’t send ${m.name} home: ${e.message}` }; } }
+    await persist(); render();
   }
 
   // ---------- Issues ----------
@@ -1693,9 +1720,10 @@
     on('#padBack', 'click', () => { padWiz.step = 1; render(); });
     on('#padFind', 'click', () => padFind());
     on('#padCopy', 'click', () => copy(C.squareAt(padWiz.center, padWiz.size, padWiz.rot).map((p) => p.join(', ')).join('\n')));
-    on('#sendPad', 'click', () => { const o = modal.send; const p = padFor(o.map.key); const z = o.map.zones.find((x) => x.id === p.zoneId); sendViaZone(o, z, 'pad'); });
-    on('#sendZone', 'click', () => { const o = modal.send; sendViaZone(o, o.r.zone, 'me'); });
-    on('[data-sendpad]', 'click', (el, e) => { e.stopPropagation(); const [k, uu] = el.dataset.sendpad.split('~'); const mp = fleet.maps[k]; const p = padFor(k); const z = mp && p && mp.zones.find((x) => x.id === p.zoneId); if (!z) return; drawer = null; sendViaZone({ map: mp, mower: uu }, z, 'pad'); });
+    on('#sendPad', 'click', () => startTrip(modal.send, 'pad'));
+    on('#sendEdge', 'click', () => startTrip(modal.send, 'edge'));
+    on('[data-tripcancel]', 'click', (el, e) => { e.preventDefault(); const [id, h] = el.dataset.tripcancel.split('~'); if (h && !confirm('Stop watching and send the mower home?')) return; cancelTrip(id, !!h); });
+    on('[data-sendpad]', 'click', (el, e) => { e.stopPropagation(); const [k, uu] = el.dataset.sendpad.split('~'); const mp = fleet.maps[k]; const p = padFor(k); const z = mp && p && mp.zones.find((x) => x.id === p.zoneId); if (!z) return; drawer = null; startTrip({ map: mp, mower: uu, label: z.name, pt: null }, 'pad'); });
     on('[data-mpadd]', 'click', (el) => { mpPlace = mpPlace === el.dataset.mpadd ? null : el.dataset.mpadd; mpPending = null; render(); });
     on('#mpSave', 'click', () => mpSave());
     on('#mpName', 'input', (el) => { mpPending.name = el.value; });

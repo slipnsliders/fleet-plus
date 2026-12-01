@@ -511,3 +511,28 @@ console.log('midnight ok');
   assert.equal(C.CMD.pause, 2);
   console.log('maintenance pads ok');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// ---- trips without Go-To: start zones / follow border messages, edge plan, arrival along the edge
+(async () => {
+  const sq = (la, ln, d) => [[la, ln], [la + d, ln], [la + d, ln + d * 1.38], [la, ln + d * 1.38]];
+  const ring = sq(43.8, -111.3, 0.0009); // ~100 m square
+  const map = { key: 'k', zones: [{ id: 4, name: 'Range Tee', rings: [{ outer: ring, holes: [] }] }], exclusions: [], boundaries: [], stations: [], markers: [] };
+  const plan = C.edgePlan(map, [43.79990, -111.29950]); // 11 m south of the south edge (off the turf)
+  assert.ok(plan.ok && plan.zone.id === 4); assert.ok(Math.abs(plan.perim - 400) < 5, plan.perim); assert.ok(plan.fromTargetM > 10 && plan.fromTargetM < 12, plan.fromTargetM);
+  assert.ok(plan.etaMin >= 14 && plan.etaMin <= 16, plan.etaMin);
+  const at = (p) => C.arcPos(plan.ring, p);
+  // driving east along the south edge toward the target: not yet, then passed between two reports
+  assert.equal(C.edgeArrived(plan, null, at([43.8, -111.2997])), false);
+  assert.equal(C.edgeArrived(plan, at([43.8, -111.2997]), at([43.8, -111.2993])), true, 'passed the target between reports');
+  assert.equal(C.edgeArrived(plan, at([43.8, -111.2985]), at([43.8, -111.2982])), false, 'already past, moving away');
+  assert.equal(C.edgeArrived(plan, null, at([43.80001, -111.29951])), true, 'right at it');
+  assert.equal(C.edgeArrived(plan, null, at([43.8004, -111.2994])), false, 'inside the zone, off the edge');
+  // command shapes (portal: Start with cut, FollowBorder with cut.z, Stop)
+  const sent = []; const api = { post: async () => ({ data: [{ endpoint: 'e', client_id: 'c', token: 't', signature: 's', items: { U: { command_in: 'in', command_out: 'out' } } }] }) };
+  class W { constructor() { setTimeout(() => this.onopen(), 1); } send(b) { b = new Uint8Array(b); const ty = b[0] >> 4; const r = (a) => setTimeout(() => this.onmessage({ data: new Uint8Array(a).buffer }), 1);
+    if (ty === 1) r([0x20, 2, 0, 0]); else if (ty === 8) r([0x90, 3, 0, 1, 0]); else if (ty === 3) { let i = 1; while (b[i] & 128) i++; i++; const tl = (b[i] << 8) | b[i + 1]; const body = b.slice(i + 2 + tl + 2); sent.push(JSON.parse(new TextDecoder().decode(body))); r([0x40, 2, 0, 1]); const st = new TextEncoder().encode(JSON.stringify({ dat: { ls: 4 } })); const t = new TextEncoder().encode('out'); const bo = [0, 3, ...t, ...st]; r([0x30, bo.length, ...bo]); } } close() {} }
+  const M = { uuid: 'U', owner: 1, location: 2, name: 'R' };
+  await C.followBorder(api, M, [4], { WebSocket: W }); await C.startZones(api, M, [4], { WebSocket: W }); await C.stopMower(api, M, { WebSocket: W });
+  assert.deepEqual(sent.map((m) => [m.cmd, m.cut]), [[4, { z: [4] }], [1, { z: [4], zo: 0, b: 0 }], [2, undefined]]);
+  console.log('edge trips ok');
+})().catch((e) => { console.error(e); process.exit(1); });
