@@ -25,7 +25,33 @@ async def main():
       await pg.add_script_tag(content=core); await pg.add_script_tag(content=ui); await pg.wait_for_timeout(1800)
       R="document.querySelector('#fleetplus-host').shadowRoot"
       js=lambda code: pg.evaluate(f"async()=>{{const R={R}; {code} }}")
+      if label=='phone':
+          # Kress-like mobile controls: a column of map buttons on the right and a bottom schedule bar
+          await pg.evaluate('''()=>{const add=(css)=>{const d=document.createElement('div');d.className='kressctl';d.style.cssText='position:fixed;background:#334;'+css;document.body.appendChild(d)};
+            add('right:12px;top:40%;width:44px;height:240px'); add('left:16px;right:16px;bottom:16px;height:60px'); add('left:16px;top:16px;width:40px;height:40px'); add('right:16px;top:16px;width:40px;height:40px');}''')
+          await js("window.__fleetPlus.toggle(false)"); await pg.wait_for_timeout(300)
+          over=await pg.evaluate(f'''()=>{{const R={R}; const f=R.querySelector('#fab').getBoundingClientRect(); const st=R.querySelector('#stack'); const s=st&&st.offsetParent?st.getBoundingClientRect():null;
+            const hit=(a,b)=>a&&b&&!(a.right<=b.left||a.left>=b.right||a.bottom<=b.top||a.top>=b.bottom);
+            return [...document.querySelectorAll('.kressctl')].map(k=>k.getBoundingClientRect()).filter(k=>hit(f,k)||hit(s,k)).length}}''')
+          await pg.screenshot(path='test/demo/18-phone-kress-pill.png')
+          assert over==0, 'Fleet+ covers Kress mobile controls'
+          assert await js("return R.querySelectorAll('#fab .fchip').length")==1, 'phone shows one pill'
+          assert await js("return !(R.querySelector('#stack').offsetParent)"), 'no error cards over the Kress map on phones'
+          await js("R.querySelector('[data-fgo=menu]').click()"); await pg.wait_for_timeout(250)
+          await pg.screenshot(path='test/demo/18b-phone-kress-pill-open.png')
+          # drag the pill and check it stays put after a re-render
+          box=await pg.evaluate(f"()=>{{const r={R}.querySelector('[data-fgo=menu]').getBoundingClientRect(); return [r.left+r.width/2, r.top+r.height/2]}}")
+          await js("R.querySelector('[data-fgo=menu]').click()"); await pg.wait_for_timeout(150)
+          await pg.mouse.move(box[0],box[1]); await pg.mouse.down(); await pg.mouse.move(box[0]+40,box[1]-200,steps=8); await pg.mouse.up(); await pg.wait_for_timeout(200)
+          saved=await pg.evaluate("()=>JSON.parse(localStorage.getItem('fleetplus.v2')).fabPos")
+          assert saved and saved['y']<0.7, saved
+          await pg.wait_for_timeout(500); await js("R.querySelector('[data-fgo=menu]').click()"); await pg.wait_for_timeout(250)
+          await pg.screenshot(path='test/demo/18c-phone-pill-moved-open.png')
+          pill_top=await pg.evaluate(f"()=>{R}.querySelector('[data-fgo=menu]').getBoundingClientRect().top")
+          vh=await pg.evaluate("innerHeight")
+          assert abs(pill_top/vh - saved['y']) < 0.03, (pill_top, vh, saved)
       chips=await js("return [...R.querySelectorAll('#fab [data-fgo]')].map(b=>b.dataset.fgo+':'+b.textContent.trim())")
+      if label=='phone': chips=['min:hide']+[c for c in chips if not c.startswith('menu:')]
       print(label,'chips',chips)
       assert [c.split(':')[0] for c in chips]==['min','schedule','map','orders','say','issues','overview'], chips
       assert 'issues:⚠ 1 mower needs help' in chips, chips
@@ -36,6 +62,7 @@ async def main():
       assert all(l>=0 and rr<=vw for l,rr,_ in rects), rects
       # issues chip opens Issues
       await js("R.querySelector('[data-fgo=issues]').click()"); await pg.wait_for_timeout(500)
+      assert await js("return R.querySelector('#app').classList.contains('open')")
       assert await js("return R.querySelector('#app').classList.contains('open') && /Issues/.test(R.querySelector('#top').innerText)")
       # every screen scrolls to its last element
       views=['overview','orders','issues','schedule','care','settings','zones','map','log']
@@ -59,13 +86,15 @@ async def main():
       assert not await js("return R.querySelector('#app').classList.contains('open')"), 'Back to Kress closes Fleet+'
       # mic chip opens the scheduler (no speech engine in this browser → falls back without errors)
       await js("R.querySelector('#closeApp') ? R.querySelector('#closeApp').click() : window.__fleetPlus.toggle(false)"); await pg.wait_for_timeout(300)
+      if label=='phone': await js("R.querySelector('[data-fgo=menu]').click()"); await pg.wait_for_timeout(200)
       await js("R.querySelector('[data-fgo=say]').click()"); await pg.wait_for_timeout(500)
       assert await js("return !!R.querySelector('#cmd')")
-      # minimise → two chips
+      # minimise → two chips (desktop)
       await js("window.__fleetPlus.toggle(false)"); await pg.wait_for_timeout(200)
-      await js("R.querySelector('[data-fgo=min]').click()"); await pg.wait_for_timeout(200)
-      assert await js("return R.querySelectorAll('#fab .fchip').length")==2
-      await js("R.querySelector('[data-fgo=max]').click()"); await pg.wait_for_timeout(200)
+      if label=='desktop':
+          await js("R.querySelector('[data-fgo=min]').click()"); await pg.wait_for_timeout(200)
+          assert await js("return R.querySelectorAll('#fab .fchip').length")==2
+          await js("R.querySelector('[data-fgo=max]').click()"); await pg.wait_for_timeout(200)
       print(label,'layout errors',errs); assert not errs
       await ctx.close()
     await b.close()

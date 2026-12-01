@@ -1,5 +1,8 @@
 # Fleet+ release notes
 
+## 0.11.2 — 2026-12-01 (beta)
+- **Phones: Fleet+ stays out of Kress's way.** On Kress pages, phones get one small **Fleet+** pill (with a red count when a mower needs help) at the bottom left, above Kress's schedule bar and clear of its map buttons. Tap it for the labelled shortcuts (tap anywhere else to close). **Press and drag** it to move it; the spot is remembered. The shortcut list opens away from the pill, and the floating error cards no longer cover the Kress map on phones. Computers keep the full shortcut stack.
+
 ## 0.11.1 — 2026-12-01 (beta)
 - **Shortcut chips say what they do:** a “Fleet+ shortcuts” caption, then “▦ This week’s mowing”, “🗺 Fleet map”, “📋 Park or mow…” (or “Orders · 2 running”), “🎤 Say an order”, “⚠ 1 mower needs help” (red) / “✓ No mower problems”, and “Open Fleet+”. Labels show on phones too, stacked so the most-used are nearest your thumb. **hide** tucks them into one button. On phones, the separate error cards hide while the shortcuts are open, since the red chip already says it.
 - **🔴 Back to Kress** floating button on every Fleet+ screen (bottom left; above the tab bar on phones), with the Kress site's own icon, or ← if the site has none.

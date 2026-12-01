@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fleet+ for Kress Fleet
 // @namespace    slipnsliders.fleetplus
-// @version      0.11.1
+// @version      0.11.2
 // @description  Plain-English mowing orders for Kress Fleet: park mowers for irrigation, events, aerification; edits the map schedule and puts it back when the window ends. Updates itself.
 // @match        https://fleet.kress.com/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
 // ==/UserScript==
 (function (G) {
   'use strict';
-  const VERSION = '0.11.1';
+  const VERSION = '0.11.2';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -1133,6 +1133,9 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.11.2': [
+      '📱 On phones, Fleet+ is now <b>one small pill</b> at the bottom left that stays clear of Kress’s own map buttons and schedule bar. Tap it for the shortcuts; <b>press and drag</b> it anywhere else, and it stays there. No more error cards over the Kress map (the pill shows the count).',
+    ],
     '0.11.1': [
       '🟢 Fleet+ shortcuts on Kress pages now say what each one does, and there’s a red <b>Back to Kress</b> button on every Fleet+ screen.',
     ],
@@ -1213,14 +1216,14 @@
   const rawLoad = async () => { try { if (hasChrome) return (await chrome.storage.local.get(KEY))[KEY] || {}; return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
   const rawSave = async (v) => { try { if (hasChrome) await chrome.storage.local.set({ [KEY]: v }); else localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* blocked */ } };
   const FEATURE_DEFAULTS = { weather: true, history: true, stack: true, chips: true };
-  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, fabMini: false, problemsOnly: false, zoneAliases: {}, zoneLabels: {}, irrigation: null, issueLog: {}, spotFixes: [], service: {}, runner: null, tourDone: false };
+  const DEFAULTS = { orders: [], maps: {}, scopeOwner: '', author: '', events: [], history: [], autoOpen: true, templates: [], alerts: true, notes: {}, features: {}, seenVersion: '', hiddenCards: {}, stackFolded: false, fabMini: false, fabPos: null, problemsOnly: false, zoneAliases: {}, zoneLabels: {}, irrigation: null, issueLog: {}, spotFixes: [], service: {}, runner: null, tourDone: false };
   const feat = (k) => (S.features && k in S.features ? S.features[k] : FEATURE_DEFAULTS[k]) !== false;
   let S = Object.assign({}, DEFAULTS);
   let mapsDirty = false;
   /** Save without clobbering what the background worker wrote meanwhile. */
   async function persist() {
     const fresh = Object.assign({}, DEFAULTS, await rawLoad());
-    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, fabMini: !!S.fabMini, problemsOnly: !!S.problemsOnly, zoneAliases: S.zoneAliases || {}, zoneLabels: S.zoneLabels || {}, irrigation: S.irrigation || null, issueLog: S.issueLog || {}, spotFixes: S.spotFixes || [], service: S.service || {}, runner: S.runner || null, tourDone: !!S.tourDone });
+    const out = Object.assign({}, fresh, { orders: S.orders, scopeOwner: S.scopeOwner, author: S.author, autoOpen: S.autoOpen, templates: S.templates || [], alerts: S.alerts !== false, notes: S.notes || {}, features: S.features || {}, seenVersion: S.seenVersion || '', hiddenCards: S.hiddenCards || {}, stackFolded: !!S.stackFolded, fabMini: !!S.fabMini, fabPos: S.fabPos || null, problemsOnly: !!S.problemsOnly, zoneAliases: S.zoneAliases || {}, zoneLabels: S.zoneLabels || {}, irrigation: S.irrigation || null, issueLog: S.issueLog || {}, spotFixes: S.spotFixes || [], service: S.service || {}, runner: S.runner || null, tourDone: !!S.tourDone });
     out.history = C.mergeHistory(fresh.history, S.history);
     const evs = {}; [...(fresh.events || []), ...(S.events || [])].forEach((e) => { evs[e.at + e.text] = e; });
     out.events = Object.values(evs).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 200);
@@ -1379,6 +1382,11 @@
   .fchip:hover{background:#eef4ee}.fchip.primary{background:#1f4d2b;color:#fff;font-size:15px;padding:10px 18px}.fchip.primary:hover{background:#173d22}
   .fchip.bad{background:#c0392b;border-color:#c0392b;color:#fff}.fchip.min{padding:9px 11px;color:#6b756b;border-color:#c9d0c6}
   .fchip .sub{font-weight:500;opacity:.8;margin-left:4px}
+  .fabs.phonefab{right:auto;left:12px;bottom:calc(96px + env(safe-area-inset-bottom));align-items:flex-start;touch-action:none}
+  .fabs.phonefab .fchip.pill{background:#1f4d2b;color:#fff;border-color:#fff;padding:8px 12px;font-size:14px;box-shadow:0 3px 10px rgba(0,0,0,.3);touch-action:none;user-select:none;-webkit-user-select:none}
+  .fabs.phonefab .fchip.pill.on{background:#173d22}
+  .fabs.phonefab .fmenu{display:flex;flex-direction:column;gap:6px;align-items:flex-start;background:rgba(255,255,255,.96);border-radius:16px;padding:8px;box-shadow:0 8px 28px rgba(0,0,0,.28)}
+  .fabs.phonefab .fmenu .fchip{box-shadow:none}.fabs.phonefab .fmenu .fcap{background:none;color:#6b756b;font-weight:600;padding:2px 4px}
   @media (max-width:600px){.fchip{padding:9px 13px;font-size:14px}.fabs{gap:6px;right:12px}}
   .app{position:fixed;inset:0;z-index:2147483647;background:#f3f5f2;color:#1b1f1b;display:none;font-size:14px}
   .app.open{display:grid;grid-template-columns:220px 1fr;grid-template-rows:100%;height:100vh}
@@ -1478,6 +1486,7 @@
     app.classList.toggle('open', open);
     $('#fab').style.display = open ? 'none' : '';
     $('#stack').style.display = open ? 'none' : '';
+    if (!open) renderStack();
     if (open && fleet) maybeWhatsNew();
     document.documentElement.style.overflow = open ? 'hidden' : '';
     if (open && !fleet && !loading) refresh();
@@ -1487,9 +1496,26 @@
     ic.src = (l && l.href) || location.origin + '/favicon.ico';
     ic.onerror = () => { ic.classList.add('none'); ic.insertAdjacentHTML('afterend', '<span class="arr">←</span>'); ic.onerror = null; };
     $('#kback').onclick = () => toggle(false); }
+  let fabOpen = false; let fabDrag = null; let fabDragged = false;
+  const fabEl = $('#fab');
+  fabEl.addEventListener('pointerdown', (e) => { const pill = e.target.closest('[data-fgo="menu"]'); if (!pill) return; const r = fabEl.getBoundingClientRect(); fabDrag = { x: e.clientX, y: e.clientY, l: r.left, t: r.top, moved: false }; fabDragged = false; });
+  window.addEventListener('pointermove', (e) => {
+    if (!fabDrag) return; const dx = e.clientX - fabDrag.x; const dy = e.clientY - fabDrag.y;
+    if (!fabDrag.moved && Math.hypot(dx, dy) < 10) return;
+    fabDrag.moved = true; fabOpen = false; const w = fabEl.offsetWidth; const h = fabEl.offsetHeight;
+    fabEl.style.left = Math.min(Math.max(4, fabDrag.l + dx), innerWidth - w - 4) + 'px'; fabEl.style.top = Math.min(Math.max(4, fabDrag.t + dy), innerHeight - h - 4) + 'px'; fabEl.style.bottom = 'auto'; fabEl.style.right = 'auto';
+    e.preventDefault();
+  }, { passive: false });
+  window.addEventListener('pointerup', () => {
+    if (!fabDrag) return; if (fabDrag.moved) { const r = fabEl.getBoundingClientRect(); S.fabPos = { x: r.left / innerWidth, y: r.top / innerHeight }; persist(); fabDragged = true; setTimeout(() => { fabDragged = false; }, 400); renderStack(); }
+    fabDrag = null;
+  });
+  window.addEventListener('pointerdown', (e) => { if (fabOpen && !e.composedPath().includes(fabEl)) { fabOpen = false; renderStack(); } }, true);
   $('#fab').onclick = (e) => {
     const b = e.target.closest('[data-fgo]'); if (!b) return;
     const v = b.dataset.fgo;
+    if (v === 'menu') { if (fabDragged) { fabDragged = false; return; } fabOpen = !fabOpen; renderStack(); return; }
+    fabOpen = false;
     if (v === 'min' || v === 'max') { S.fabMini = v === 'min'; persist(); renderStack(); return; }
     view = v === 'say' ? 'orders' : v; drawer = null; toggle(true); render();
     if (v === 'say') { const c = $('#cmd'); if (c) { c.focus(); startVoice(c); } }
@@ -2419,16 +2445,36 @@
     const chip = (go, icon, label, cls = '', title = '', n = 0) => `<button class="fchip ${cls}" data-fgo="${go}" title="${esc(title || label)}" aria-label="${esc(title || label)}">${icon}<span class="lbl">${label ? ' ' + label : ''}</span>${n ? ` <b class="n">${n}</b>` : ''}</button>`;
     // Each chip says what it does (no icon-only buttons), nearest-the-thumb = most used
     const C2 = (go, text, cls = '', title = '') => `<button class="fchip ${cls}" data-fgo="${go}" title="${esc(title || text.replace(/<[^>]+>/g, ''))}">${text}</button>`;
+    const menu = () => [C2('schedule', '▦ This week’s mowing', '', 'Every mower’s week, with your orders'),
+      C2('map', '🗺 Fleet map', '', 'All maps with mowers and stuck spots'),
+      C2('orders', parks ? `📋 Orders <span class="sub">${parks} running</span>` : '📋 Park or mow…', '', parks ? `${parks} order(s) running now` : 'Make a park, mow or irrigation order'),
+      C2('say', '🎤 Say an order', '', 'Speak it: “park all mowers 3-6am tonight for irrigation”'),
+      C2('issues', errs.length ? `⚠ ${errs.length} mower${errs.length > 1 ? 's' : ''} need${errs.length > 1 ? '' : 's'} help` : '✓ No mower problems', errs.length ? 'bad' : '', 'Issues and the stuck tracker'),
+      C2('overview', 'Open Fleet+', 'primary', 'Everything: overview, scheduler, map, issues')];
+    const phoneDock = isPhone();
+    fab.classList.toggle('phonefab', phoneDock);
+    if (phoneDock) {
+      // Phones: one small pill that stays clear of Kress's own map buttons and bottom bar. Tap = shortcuts, drag = move it.
+      const pos = S.fabPos;
+      const upper = pos && pos.y < 0.5; // open the list downward when the pill sits high up
+      if (pos) {
+        // keep the pill itself where it was dropped; the list grows away from it
+        const pillTop = Math.round(Math.min(Math.max(0.05, pos.y), 0.92) * innerHeight); const PILL_H = 38;
+        fab.style.left = Math.round(Math.min(Math.max(0, pos.x), 0.9) * innerWidth) + 'px'; fab.style.right = 'auto';
+        if (upper) { fab.style.top = pillTop + 'px'; fab.style.bottom = 'auto'; } else { fab.style.top = 'auto'; fab.style.bottom = Math.max(4, innerHeight - pillTop - PILL_H) + 'px'; }
+      } else { fab.style.left = ''; fab.style.top = ''; fab.style.bottom = ''; fab.style.right = ''; }
+      fab.classList.toggle('down', !!upper);
+      const pill = `<button class="fchip pill${fabOpen ? ' on' : ''}" data-fgo="menu" title="Fleet+ shortcuts (drag to move)">Fleet+${errs.length ? `<span class="ct">${errs.length}</span>` : ''}<span class="sub">${fabOpen ? '✕' : '▴'}</span></button>`;
+      const list = fabOpen ? `<div class="fmenu">${(upper ? menu() : menu()).join('')}<div class="fcap" style="align-self:flex-start">Drag the Fleet+ pill to move it</div></div>` : '';
+      fab.innerHTML = upper ? pill + list : list + pill;
+      const stp = $('#stack'); if (stp) stp.style.display = 'none'; // the pill's count says it; no cards over Kress's map
+      return;
+    }
+    fab.style.left = ''; fab.style.top = ''; fab.style.bottom = ''; fab.style.right = '';
     fab.innerHTML = S.fabMini
       ? `${C2('max', '⋯ Fleet+ shortcuts', 'min', 'Show the Fleet+ shortcut buttons')}${C2('overview', `Open Fleet+${errs.length ? `<span class="ct">${errs.length}</span>` : ''}`, 'primary')}`
-      : [`<div class="fcap">Fleet+ shortcuts<button data-fgo="min" title="Tuck these away (one button)">hide</button></div>`,
-        C2('schedule', '▦ This week’s mowing', '', 'Every mower’s week, with your orders'),
-        C2('map', '🗺 Fleet map', '', 'All maps with mowers and stuck spots'),
-        C2('orders', parks ? `📋 Orders <span class="sub">${parks} running</span>` : '📋 Park or mow…', '', parks ? `${parks} order(s) running now` : 'Make a park, mow or irrigation order'),
-        C2('say', '🎤 Say an order', '', 'Speak it: “park all mowers 3-6am tonight for irrigation”'),
-        C2('issues', errs.length ? `⚠ ${errs.length} mower${errs.length > 1 ? 's' : ''} need${errs.length > 1 ? '' : 's'} help` : '✓ No mower problems', errs.length ? 'bad' : '', 'Issues and the stuck tracker'),
-        C2('overview', 'Open Fleet+', 'primary', 'Everything: overview, scheduler, map, issues')].join('');
-    const st0p = $('#stack'); if (st0p) st0p.style.display = (!S.fabMini && isPhone()) ? 'none' : ''; // on phones the issues chip already says it
+      : [`<div class="fcap">Fleet+ shortcuts<button data-fgo="min" title="Tuck these away (one button)">hide</button></div>`, ...menu()].join('');
+    const st0p = $('#stack'); if (st0p) st0p.style.display = '';
     const st0 = $('#stack'); if (st0) st0.style.bottom = (fab.offsetHeight || 44) + 26 + 'px';
     if (!fleet || !feat('stack') || app.classList.contains('open')) { el.innerHTML = ''; return; }
     const cards = [];
