@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.12.1';
+  const VERSION = '0.13.0';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -812,7 +812,7 @@
   // ---------- Go-To: send a mower to a spot (maintenance point, "send to me") ----------
   // Kress portal: { cmd: 119 (GoTo), rtk: { goto: [lat, lng] } } and { cmd: 122 (GoToMarker), gotom: { type, id } }.
   // The portal only offers these on mowers whose Kress capabilities include "goto"; the mower plans its own route on its map.
-  const CMD = { home: 3, goTo: 119, goToMarker: 122 };
+  const CMD = { start: 1, pause: 2, home: 3, goTo: 119, goToMarker: 122 };
   const MARKER_TYPE = { base_station: 1, recovery_point: 2, magnetic_strip: 3, ball_drop_point: 4, maintenance_point: 5 };
   const canGoTo = (m) => !!(m && Array.isArray(m.caps) && m.caps.includes('goto'));
   /** Kress lists Go-To as coming with a firmware update for this mower. */
@@ -1018,6 +1018,101 @@
     return (fleet.mowers || []).filter((m) => m.map === mapKey).map((m) => ({ m, d: m.gps ? distM(m.gps, pt) : Infinity }))
       .sort((a, b) => (b.m.online - a.m.online) || (canGoTo(b.m) - canGoTo(a.m)) || (!!a.m.errorCode - !!b.m.errorCode) || (a.d - b.d)).map((x) => Object.assign({ distM: x.d }, x));
   }
+  // ---------- maintenance pads: a small zone mowers can be sent to on firmware without Go-To ----------
+  const M_PER_DEG = 111320;
+  /** Polygon area in m² (shoelace on a local flat projection). */
+  function areaM2(ring) {
+    if (!ring || ring.length < 3) return 0; const k = Math.cos(ring[0][0] * Math.PI / 180); let a = 0;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += (ring[j][1] * k * M_PER_DEG) * (ring[i][0] * M_PER_DEG) - (ring[i][1] * k * M_PER_DEG) * (ring[j][0] * M_PER_DEG);
+    return Math.abs(a / 2);
+  }
+  /** Corners of a `size` m square centred on c, turned `rot` degrees clockwise from north (NW, NE, SE, SW at rot 0). */
+  function squareAt(c, size, rot = 0) {
+    const h = size / 2; const r = rot * Math.PI / 180; const k = Math.cos(c[0] * Math.PI / 180);
+    return [[-h, h], [h, h], [h, -h], [-h, -h]].map(([x, y]) => { const e = x * Math.cos(r) + y * Math.sin(r); const n = -x * Math.sin(r) + y * Math.cos(r); return [Number((c[0] + n / M_PER_DEG).toFixed(8)), Number((c[1] + e / (M_PER_DEG * k)).toFixed(8))]; });
+  }
+  /** Can this square be carved out of one mowing zone? → { ok, zone, why } */
+  function padCheck(map, sq) {
+    const pts = [...sq, sq.reduce((a, p) => [a[0] + p[0] / sq.length, a[1] + p[1] / sq.length], [0, 0])];
+    const z = map.zones.find((x) => pts.every((p) => inShape(p, x.rings)));
+    if (!z) return { ok: false, why: map.zones.some((x) => pts.some((p) => inShape(p, x.rings))) ? 'Part of the square is outside the zone. Move it a little further in.' : 'That’s outside the mowing zones. A pad has to sit inside a zone so the mower can drive to it.' };
+    if (pts.some((p) => inNoGo(map, p))) return { ok: false, why: 'It overlaps a no-go area.' };
+    return { ok: true, zone: z };
+  }
+  const PAD_NAME = /maint|service|\bpad\b|shop|wash/i;
+  /** Find the pad zone on a map: a small zone near the planned spot, or one named like a pad. */
+  function findPadZone(map, plan) {
+    const cand = map.zones.map((z) => { const r = z.rings[0] && z.rings[0].outer; if (!r || r.length < 3) return null; const a = areaM2(r); return { z, a, c: centroidOf(r) }; }).filter((x) => x && x.a > 0 && x.a <= 250);
+    let best = null;
+    for (const x of cand) {
+      const d = plan && plan.center ? distM(x.c, plan.center) : Infinity; const named = PAD_NAME.test(x.z.kressName || x.z.name || '');
+      const score = (d <= 10 ? 10 - d : 0) + (named ? 8 : 0);
+      if (score > 0 && (!best || score > best.score)) best = { zone: x.z, areaM2: Math.round(x.a), distM: d === Infinity ? null : Math.round(d * 10) / 10, named, score };
+    }
+    return best;
+  }
+  /** Compass bearing in words from a to b, with distance ("14 m north-east"). */
+  function bearingText(a, b) {
+    const d = distM(a, b); const k = Math.cos(a[0] * Math.PI / 180); const ang = (Math.atan2((b[1] - a[1]) * k, b[0] - a[0]) * 180 / Math.PI + 360) % 360;
+    const dirs = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+    return `${Math.round(d)} m ${dirs[Math.round(ang / 45) % 8]}`;
+  }
+  /** Stop a mower where it is (the Kress app's Pause button). */
+  function stopMower(api, mower, opts = {}) { return sendMowerCommand(api, mower, { cmd: CMD.pause }, opts); }
+  /**
+   * Keep a link open to a mower and call onStatus(dat) for each report; stop when it returns true, the time runs out, or stop() is called.
+   * Resolves { arrived, reports, last }.
+   */
+  async function watchMower(api, mower, onStatus, opts = {}) {
+    const cfg = await mowerLink(api, mower); const topics = cfg.items[mower.uuid];
+    const WS = opts.WebSocket || (typeof WebSocket !== 'undefined' ? WebSocket : null);
+    if (!WS) throw new Error('This browser can’t open a link to the mowers.');
+    return new Promise((resolve) => {
+      let ws; let buf = new Uint8Array(0); let done = false; let reports = 0; let last = null; let ping = null;
+      const finish = (arrived) => { if (done) return; done = true; clearTimeout(timer); clearInterval(ping); try { ws.send(new Uint8Array([0xe0, 0])); ws.close(); } catch (e) { /* closed */ } resolve({ arrived, reports, last }); };
+      const timer = setTimeout(() => finish(false), opts.timeoutMs || 20 * 60000);
+      if (opts.signal) opts.signal.stop = () => finish(false);
+      try { ws = new WS(`wss://${cfg.endpoint}/mqtt`, ['mqtt']); } catch (e) { return finish(false); }
+      ws.binaryType = 'arraybuffer';
+      ws.onerror = () => finish(false); ws.onclose = () => finish(false);
+      ws.onopen = () => { ws.send(mqPacket(1, 0, [...mqStr('MQTT'), 4, 0x82, 0, 60, ...mqStr(cfg.client_id), ...mqStr(mqttUsername(cfg))])); ping = setInterval(() => { try { ws.send(new Uint8Array([0xc0, 0])); } catch (e) { /* closed */ } }, 30000); };
+      ws.onmessage = async (ev) => {
+        const add = new Uint8Array(ev.data); const nb = new Uint8Array(buf.length + add.length); nb.set(buf); nb.set(add, buf.length); buf = nb;
+        for (;;) {
+          if (buf.length < 2) return;
+          let mult = 1; let len = 0; let i = 1; let b;
+          do { if (i >= buf.length) return; b = buf[i++]; len += (b & 127) * mult; mult *= 128; } while (b & 128);
+          if (buf.length < i + len) return;
+          const type = buf[0] >> 4; const qos = (buf[0] >> 1) & 3; const body = buf.slice(i, i + len); buf = buf.slice(i + len);
+          if (type === 2) { if (body[1] !== 0) return finish(false); ws.send(mqPacket(8, 2, [0, 1, ...mqStr(topics.command_out), 0])); }
+          else if (type === 3) {
+            const tl = (body[0] << 8) | body[1]; let off = 2 + tl; if (qos) { ws.send(new Uint8Array([0x40, 2, body[off], body[off + 1]])); off += 2; }
+            let msg = null; try { msg = JSON.parse(new TextDecoder().decode(body.slice(off))); } catch (e) { /* not json */ }
+            if (msg && msg.dat) { reports++; last = msg.dat; try { if (await onStatus(msg.dat)) return finish(true); } catch (e) { /* keep watching */ } }
+          }
+        }
+      };
+    });
+  }
+  /** Where a status report says the mower is ([lat, lng] or null). */
+  function datPos(dat) { const g = dat && dat.modules && dat.modules['4G'] && dat.modules['4G'].gps && dat.modules['4G'].gps.coo; return Array.isArray(g) && g.length >= 2 && (g[0] || g[1]) ? [Number(g[0]), Number(g[1])] : null; }
+  /**
+   * Fleet+ remembers names, points and pads per map id. Kress gives a new map version a new id:
+   * find stored keys for maps no longer active on the same location whose zones line up with an active map, and move them over.
+   * → [{ from, to, name }]
+   */
+  const baseMapName = (n) => String(n || '').replace(/\s*\(\d+\)\s*$/, '').trim().toLowerCase();
+  function mapCarryOver(stored, fleet, names = {}) {
+    const out = []; const active = Object.values(fleet.maps || {});
+    const known = new Set(active.map((m) => m.key));
+    const oldKeys = [...new Set(stored.filter((k) => k && !known.has(k)))];
+    for (const ok of oldKeys) {
+      const [u, l] = ok.split('|'); const cands = active.filter((m) => String(m.uid) === u && String(m.lid) === l && !stored.includes(m.key) && (!names[ok] || baseMapName(names[ok]) === baseMapName(m.name)));
+      if (cands.length === 1) out.push({ from: ok, to: cands[0].key, name: cands[0].name });
+    }
+    return out;
+  }
+
   /** Mowers due for a blade change (or close to it). */
   function maintenanceDue(m, warnHrs = 10) {
     if (!m || m.bladeLeftHrs == null) return null;
@@ -1225,6 +1320,11 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.13.0': [
+      '🟦 <b>Maintenance pads</b> for mowers without Go-To (KR236/236S and older firmware). A wizard walks you through each map: tap where the pad goes, then follow the steps to split a small square off that zone in Kress, name it “Maintenance pad”, and activate. Fleet+ finds it by itself. Then <b>🟦 Send to the pad</b> gives the mower a 30-minute window on just the pad, watches it arrive, and stops it there. Find it under Map → open a map, or More → Maintenance pads.',
+      '🔁 When Kress makes a new version of a map, Fleet+ now moves your zone names, maintenance points and pad over to it.',
+      '📍 Send to me works on mowers without Go-To too (roughly): it sends the mower to the zone you’re in and stops it within about 10 m of you.',
+    ],
     '0.12.1': ['⬆ Mowers whose next Kress firmware brings Go-To now say so (“Go-To comes with a firmware update”), so you know to update them before using maintenance points and send-to-me.'],
     '0.12.0': [
       '🔧 <b>Maintenance points.</b> On the Map, open a map and tap <b>+ Add a point</b>, then tap where mowers should go for a blade change or a wash (shop apron, wash pad, hose bib). Fleet+ checks a mower can actually reach it and moves it to the nearest mowable spot if not. Points you mapped in the Kress app show too.',
@@ -1297,7 +1397,7 @@
     sameSchedule, scheduleBody, orderStatus, orderSummary, fmtWindow, fmtTime, fmtSlot, minToClock, DAYNAMES,
     makeApi, pauseMower, pausePlan, mqttCommand, mqttUsername, MAX_PAUSE_MIN, loadFleet, zoneIdsFor, mowersForMow, parseZoneName, conventionName, normalizeSpoken, resolveZones, describeZone, AREA_WORDS, tzOffsetMin, tzGap, desiredWindows, reconcile, describeChange, STATUS_HINT, ERROR_HINT, ERROR_TEXT, STATUS_TEXT, STUCK_CODES, statusText, statusKind,
     recordSnapshot, mergeHistory, clusterStuck, weatherOutlook, placeName, distM, inShape, pool,
-    CMD, MARKER_TYPE, canGoTo, goToAfterUpdate, sendMowerCommand, goToMower, goToMarker, reachablePoint, mapForPoint, rankMowersFor, maintenanceDue,
+    CMD, MARKER_TYPE, canGoTo, goToAfterUpdate, sendMowerCommand, goToMower, goToMarker, reachablePoint, mapForPoint, rankMowersFor, maintenanceDue, areaM2, squareAt, padCheck, findPadZone, bearingText, stopMower, watchMower, datPos, mapCarryOver,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   else G.FleetPlusCore = core;

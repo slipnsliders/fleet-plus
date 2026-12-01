@@ -465,3 +465,49 @@ console.log('midnight ok');
   assert.equal(C.maintenanceDue({ bladeLeftHrs: 0 }).level, 'due'); assert.equal(C.maintenanceDue({ bladeLeftHrs: 6 }).level, 'soon'); assert.equal(C.maintenanceDue({ bladeLeftHrs: 60 }), null);
   console.log('maintenance points ok');
 })();
+
+// ---- maintenance pads: square, check, detect, carry-over, watch + stop
+(async () => {
+  const sq = (la, ln, d) => [[la, ln], [la + d, ln], [la + d, ln + d * 1.38], [la, ln + d * 1.38], [la, ln]];
+  const big = { id: 1, name: '05 Rough', kressName: '1', rings: [{ outer: sq(43.8, -111.3, 0.0009), holes: [] }] };
+  const map = { key: '1|2|M', name: 'Front (3)', uid: 1, lid: 2, zones: [big], exclusions: [{ id: 9, rings: [{ outer: sq(43.8004, -111.2994, 0.0001), holes: [] }] }], boundaries: [], stations: [], markers: [] };
+  const s5 = C.squareAt([43.8002, -111.2998], 5, 0); assert.equal(s5.length, 4); assert.ok(Math.abs(C.areaM2(s5) - 25) < 0.2);
+  assert.ok(Math.abs(C.areaM2(C.squareAt([43.8002, -111.2998], 5, 45)) - 25) < 0.2);
+  let r = C.padCheck(map, s5); assert.ok(r.ok && r.zone.id === 1);
+  r = C.padCheck(map, C.squareAt([43.80001, -111.2998], 6)); assert.equal(r.ok, false); assert.match(r.why, /outside the zone/);
+  r = C.padCheck(map, C.squareAt([43.80045, -111.29935], 4)); assert.equal(r.ok, false); assert.match(r.why, /no-go/);
+  r = C.padCheck(map, C.squareAt([43.9, -111.3], 4)); assert.match(r.why, /outside the mowing zones/);
+  // detect: after the split, a small zone near the plan
+  const pad = { id: 7, name: '7', kressName: 'Maintenance pad', rings: [{ outer: s5, holes: [] }] };
+  const map2 = Object.assign({}, map, { zones: [big, pad] });
+  let f = C.findPadZone(map2, { center: [43.8002, -111.2998] }); assert.equal(f.zone.id, 7); assert.ok(f.named && f.distM < 1);
+  f = C.findPadZone(map2, null); assert.equal(f.zone.id, 7); // by name alone
+  assert.equal(C.findPadZone(map, { center: [43.8002, -111.2998] }), null); // big zone is not a pad
+  assert.match(C.bearingText([43.8, -111.3], [43.8001, -111.2999]), /^14 m north-east$/);
+  // carry-over: new Kress version = new map id, same base name
+  const fl = { maps: { '1|2|M2': { key: '1|2|M2', uid: 1, lid: 2, name: 'Front (4)' }, '1|3|X': { key: '1|3|X', uid: 1, lid: 3, name: 'Range' } } };
+  assert.deepEqual(C.mapCarryOver(['1|2|M'], fl, { '1|2|M': 'Front (3)' }), [{ from: '1|2|M', to: '1|2|M2', name: 'Front (4)' }]);
+  assert.deepEqual(C.mapCarryOver(['1|2|M'], fl, { '1|2|M': 'Back nine' }), []);
+  assert.deepEqual(C.mapCarryOver(['1|2|M', '1|2|M2'], fl, {}), []);
+  // watch: link stays open, reports positions, stops when inside
+  const posts = [];
+  class WatchWS {
+    constructor(url) { this.url = url; setTimeout(() => this.onopen && this.onopen(), 1); }
+    send(bytes) {
+      const b = new Uint8Array(bytes); const type = b[0] >> 4;
+      const out = (arr) => setTimeout(() => this.onmessage && this.onmessage({ data: new Uint8Array(arr).buffer }), 2);
+      const pub = (obj, ms) => { const t = new TextEncoder().encode('out'); const p = new TextEncoder().encode(JSON.stringify(obj)); const body = [0, t.length, ...t, ...p]; setTimeout(() => this.onmessage && this.onmessage({ data: new Uint8Array([0x30, body.length, ...body]).buffer }), ms); };
+      if (type === 1) out([0x20, 2, 0, 0]);
+      else if (type === 8) { posts.push('sub'); pub({ dat: { ls: 3, modules: { '4G': { gps: { coo: [43.8008, -111.2988] } } } } }, 5); pub({ dat: { ls: 7, modules: { '4G': { gps: { coo: [43.80021, -111.29981] } } } } }, 15); }
+    }
+    close() { this.closed = true; }
+  }
+  const api = { post: async () => ({ data: [{ endpoint: 'iot.t', client_id: 'c', token: 't', signature: 's', items: { U: { command_in: 'in', command_out: 'out' } } }] }) };
+  const seen = [];
+  const w = await C.watchMower(api, { uuid: 'U', owner: 1, location: 2, name: 'R' }, (dat) => { const p = C.datPos(dat); seen.push(p); return p && C.inShape(p, pad.rings); }, { WebSocket: WatchWS, timeoutMs: 2000 });
+  assert.equal(w.arrived, true); assert.equal(w.reports, 2); assert.equal(seen.length, 2);
+  const w2 = await C.watchMower(api, { uuid: 'U', owner: 1, location: 2, name: 'R' }, () => false, { WebSocket: WatchWS, timeoutMs: 60 });
+  assert.equal(w2.arrived, false);
+  assert.equal(C.CMD.pause, 2);
+  console.log('maintenance pads ok');
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -1,5 +1,12 @@
 # Fleet+ release notes
 
+## 0.13.0 — 2026-12-01 (beta): maintenance pads
+- **🟦 Maintenance pad wizard**, one per map (Map → open a map → *Set up a pad*, or More → Maintenance pads). ① Tap the spot: Fleet+ draws a 4/5/6 m square (turnable in 15° steps) and checks it sits wholly inside one mowing zone and clear of no-go areas. ② *Draw it in Kress*: the square on the map with its distance and direction from the charging station, the Kress zone name, corner coordinates to copy, and the steps (Maps → map → Clone → New Version → select the zone → Split → draw the square → name it “Maintenance pad” → save → Activate; keep it out of schedules). ③ *Find it*: Fleet+ reloads and finds a ≤250 m² zone near the planned spot (or named pad/maintenance/shop/wash). Already have a small zone? Pick it instead.
+- **🟦 Send to the pad** for mowers without Go-To (send dialog, mower panel, Overview “Due for maintenance”): a mow order for that mower on just the pad zone for 30 minutes (the usual schedule edit + restore), then Fleet+ keeps the mower link open, watches its reported position and sends **stop** (`{cmd: 2}`, the app's Pause) when it's inside the pad. Fleet+ has to stay open for the stop; otherwise it mows the pad and goes home.
+- **📍 Send to me without Go-To:** the same trick on the zone you're standing in, stopping within ~10 m of you.
+- **New Kress map versions:** a new version gets a new map id. Fleet+ now moves zone names, maintenance points and pads to the active map on the same location with the same base name (“Front (3)” → “Front (4)”), re-finds the pad, and says so.
+- Found in the portal code: Kress can create zones itself (`POST …/maps/{m}/layers/zone`, `…/layers/split`, on a draft version; then `…/freeze`, `…/activate`). Fleet+ doesn't use these yet; you draw the pad yourself.
+
 ## 0.12.1 — 2026-12-01 (beta)
 - Reads Kress's `capabilities_available` (features a firmware update would unlock). Mowers with `goto` there show **“⬆ Go-To comes with a firmware update”** on the map, in the send dialog and in the mower panel. Found on a KR238 at firmware 5.17.0+5 (also lists `maps_marker_maintenance`, `maps_marker_ball_drop`).
 

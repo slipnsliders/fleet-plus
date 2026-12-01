@@ -19,6 +19,7 @@
 | ▦ **Week schedule** | Every mower on every map, with park orders on top. |
 | 🌤 **Weather** | Frost and heavy-rain warnings with one-tap park suggestions. |
 | 🔧 **Maintenance points · 📍 Send to me** | Drop a pin on any map (shop, wash pad) and send a mower there, or send the closest mower to where you're standing with your phone. Uses Kress's own Go-To; the mower routes itself on its map. Needs Kress to have Go-To switched on for that mower's firmware. |
+| 🟦 **Maintenance pads** | For mowers without Go-To (KR236/236S): a wizard per map to add a small square zone in Kress, then *Send to the pad* gives the mower a 30-minute window on it, watches it arrive and stops it there. |
 | 🔧 **Maintenance log** | Blade hours left, last blade change, and a service log per mower (blades, wheels, repairs, washes) with a CSV. |
 | ☷ **Dealers** | A Customers page with every customer fleet, worst first. |
 
