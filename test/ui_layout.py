@@ -27,8 +27,9 @@ async def main():
       js=lambda code: pg.evaluate(f"async()=>{{const R={R}; {code} }}")
       chips=await js("return [...R.querySelectorAll('#fab [data-fgo]')].map(b=>b.dataset.fgo+':'+b.textContent.trim())")
       print(label,'chips',chips)
-      assert [c.split(':')[0] for c in chips]==['min','schedule','map','issues','orders','say','overview'], chips
-      assert any(c.startswith('issues:⚠') and c.endswith('1') for c in chips), 'issues chip shows the error count'
+      assert [c.split(':')[0] for c in chips]==['min','schedule','map','orders','say','issues','overview'], chips
+      assert 'issues:⚠ 1 mower needs help' in chips, chips
+      assert 'say:🎤 Say an order' in chips and 'overview:Open Fleet+' in chips
       await pg.screenshot(path=f'test/demo/16-{label}-kress-chips.png')
       # chips fit on screen
       vw=await pg.evaluate("innerWidth"); rects=await js("return [...R.querySelectorAll('#fab .fchip')].map(b=>{const r=b.getBoundingClientRect();return [r.left,r.right,r.bottom]})")
@@ -50,6 +51,12 @@ async def main():
           ok = res['lastBottom'] <= res['limit']
           print(label, v, res, 'OK' if ok else 'HIDDEN')
           assert ok, (label, v, res)
+      # red Back to Kress chip is visible on every screen and closes Fleet+
+      vis=await js("const k=R.querySelector('#kback'); const r=k.getBoundingClientRect(); return {w:r.width, inView: r.bottom<=innerHeight && r.left>=0, bg:getComputedStyle(k).backgroundColor}")
+      assert vis['w']>60 and vis['inView'] and vis['bg']=='rgb(214, 0, 28)', vis
+      await pg.screenshot(path=f'test/demo/17-{label}-back-to-kress.png')
+      await js("R.querySelector('#kback').click()"); await pg.wait_for_timeout(300)
+      assert not await js("return R.querySelector('#app').classList.contains('open')"), 'Back to Kress closes Fleet+'
       # mic chip opens the scheduler (no speech engine in this browser → falls back without errors)
       await js("R.querySelector('#closeApp') ? R.querySelector('#closeApp').click() : window.__fleetPlus.toggle(false)"); await pg.wait_for_timeout(300)
       await js("R.querySelector('[data-fgo=say]').click()"); await pg.wait_for_timeout(500)

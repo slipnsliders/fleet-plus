@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fleet+ for Kress Fleet
 // @namespace    slipnsliders.fleetplus
-// @version      0.11.0
+// @version      0.11.1
 // @description  Plain-English mowing orders for Kress Fleet: park mowers for irrigation, events, aerification; edits the map schedule and puts it back when the window ends. Updates itself.
 // @match        https://fleet.kress.com/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
 // ==/UserScript==
 (function (G) {
   'use strict';
-  const VERSION = '0.11.0';
+  const VERSION = '0.11.1';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -1133,10 +1133,14 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.11.1': [
+      '🟢 Fleet+ shortcuts on Kress pages now say what each one does, and there’s a red <b>Back to Kress</b> button on every Fleet+ screen.',
+    ],
     '0.11.0': [
       '🧭 <b>Take the tour</b>: a one-minute click-through of every screen, on phone and computer. It opens the first time you use Fleet+; replay it from ⚙ Settings (phone: More).',
       '🏷 <b>Name your zones first</b>: the tour starts there, and on a phone <b>Zone names</b> is now at the top of More.',
-      '🟢 <b>Shortcut chips on Kress pages</b>: 🎤 Tell the fleet, Scheduler, Issues (with a count), Map, Week and Fleet+, at the bottom right of every Kress Fleet page. Tap – to shrink them back to one button.',
+      '🟢 <b>Fleet+ shortcuts on every Kress page</b> (bottom right), each saying what it does: “⚠ 1 mower needs help”, “🎤 Say an order”, “📋 Park or mow…”, “🗺 Fleet map”, “▦ This week’s mowing”, “Open Fleet+”. Tap <b>hide</b> to tuck them into one button.',
+      '🔴 <b>Back to Kress</b>: a red button at the bottom left of every Fleet+ screen takes you straight back to the Kress page you were on.',
       '📍 <b>Stuck tracker map</b> is now first on Issues: bigger, zoomed to where it happened, numbered pins, and a tab for each map.',
       '↕ Fixed: on phones (and the Issues page on computers) you couldn’t scroll to the bottom of some screens.',
     ],
@@ -1366,11 +1370,16 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   root.innerHTML = `<style>
   :host{all:initial}*{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-  .fabs{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:2147483646;display:flex;flex-wrap:wrap-reverse;gap:8px;justify-content:flex-end;align-items:center;max-width:calc(100vw - 32px);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  .fabs{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:2147483646;display:flex;flex-direction:column;gap:7px;align-items:flex-end;max-width:calc(100vw - 32px);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  .kback{position:fixed;left:236px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:6;display:flex;align-items:center;gap:8px;background:#d6001c;color:#fff;border:0;border-radius:24px;padding:9px 16px 9px 10px;font:700 14px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.28);cursor:pointer}
+  .kback:hover{background:#b00017}.kback img{width:22px;height:22px;border-radius:5px;background:#fff;padding:2px;box-sizing:border-box;object-fit:contain}.kback img.none{display:none}.kback .arr{font-size:16px}
+  @media (max-width:819px){.kback{left:12px;bottom:calc(68px + env(safe-area-inset-bottom));padding:8px 14px 8px 9px}}
+  .fcap{font-size:12px;font-weight:700;color:#fff;background:rgba(23,61,34,.85);border-radius:10px;padding:3px 9px;letter-spacing:.02em;display:flex;gap:8px;align-items:center}.fcap button{all:unset;cursor:pointer;opacity:.85;font-weight:700}.fcap button:hover{opacity:1;text-decoration:underline}
   .fchip{background:#fff;color:#1f4d2b;border:1.5px solid #1f4d2b;border-radius:22px;padding:9px 14px;font-size:14px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.2);cursor:pointer;white-space:nowrap;line-height:1.2}
   .fchip:hover{background:#eef4ee}.fchip.primary{background:#1f4d2b;color:#fff;font-size:15px;padding:10px 18px}.fchip.primary:hover{background:#173d22}
   .fchip.bad{background:#c0392b;border-color:#c0392b;color:#fff}.fchip.min{padding:9px 11px;color:#6b756b;border-color:#c9d0c6}
-  @media (max-width:600px){.fchip .lbl{display:none}.fchip{padding:10px 12px;font-size:16px}.fchip.primary{font-size:15px}}
+  .fchip .sub{font-weight:500;opacity:.8;margin-left:4px}
+  @media (max-width:600px){.fchip{padding:9px 13px;font-size:14px}.fabs{gap:6px;right:12px}}
   .app{position:fixed;inset:0;z-index:2147483647;background:#f3f5f2;color:#1b1f1b;display:none;font-size:14px}
   .app.open{display:grid;grid-template-columns:220px 1fr;grid-template-rows:100%;height:100vh}
   .side{background:#173d22;color:#dfe9e0;display:flex;flex-direction:column;padding:14px 10px;gap:2px;overflow:auto;height:100vh}
@@ -1381,7 +1390,7 @@
   .side .sep{font-size:11px;text-transform:uppercase;letter-spacing:.06em;opacity:.55;padding:14px 10px 4px}
   .side .foot{margin-top:auto;font-size:12px;opacity:.75;padding:10px}
   .side .foot label{display:flex;gap:6px;align-items:center;margin-top:6px;cursor:pointer}
-  .main{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column;min-width:0;min-height:0;height:100vh;height:100dvh}.content{padding-bottom:48px}
+  .main{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column;min-width:0;min-height:0;height:100vh;height:100dvh}.content{padding-bottom:80px}
   .top{display:flex;align-items:center;gap:10px;padding:12px 20px;background:#fff;border-bottom:1px solid #e1e5df;position:sticky;top:0;z-index:2}
   .top h1{font-size:18px;margin:0;flex:1}.content{padding:18px 20px;flex:1}
   .btn{border:0;border-radius:9px;padding:9px 14px;font-size:14px;font-weight:600;cursor:pointer;background:#1f4d2b;color:#fff}
@@ -1454,6 +1463,7 @@
   <div class="stack" id="stack"></div>
   <div class="fabs" id="fab"><button class="fchip primary" data-fgo="overview">Fleet+</button></div>
   <div class="app" id="app">
+    <button class="kback" id="kback" title="Close Fleet+ and go back to the Kress Fleet page" aria-label="Back to Kress"><img alt="" id="kbackIcon">Back to Kress</button>
     <aside class="side" id="side"></aside>
     <section class="main"><div class="top" id="top"></div><div class="content" id="content"></div></section>
     <nav class="tabs" id="tabs"></nav>
@@ -1472,6 +1482,11 @@
     document.documentElement.style.overflow = open ? 'hidden' : '';
     if (open && !fleet && !loading) refresh();
   }
+  // Back to Kress: red floating chip with the Kress site's own icon (from the page itself), or an arrow if there isn't one
+  { const ic = $('#kbackIcon'); const l = document.querySelector('link[rel~="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]');
+    ic.src = (l && l.href) || location.origin + '/favicon.ico';
+    ic.onerror = () => { ic.classList.add('none'); ic.insertAdjacentHTML('afterend', '<span class="arr">←</span>'); ic.onerror = null; };
+    $('#kback').onclick = () => toggle(false); }
   $('#fab').onclick = (e) => {
     const b = e.target.closest('[data-fgo]'); if (!b) return;
     const v = b.dataset.fgo;
@@ -2402,15 +2417,18 @@
     // Floating chips on Kress pages: quick ways into Fleet+, not just one button
     const parks = fleet ? activeParks().length : 0;
     const chip = (go, icon, label, cls = '', title = '', n = 0) => `<button class="fchip ${cls}" data-fgo="${go}" title="${esc(title || label)}" aria-label="${esc(title || label)}">${icon}<span class="lbl">${label ? ' ' + label : ''}</span>${n ? ` <b class="n">${n}</b>` : ''}</button>`;
+    // Each chip says what it does (no icon-only buttons), nearest-the-thumb = most used
+    const C2 = (go, text, cls = '', title = '') => `<button class="fchip ${cls}" data-fgo="${go}" title="${esc(title || text.replace(/<[^>]+>/g, ''))}">${text}</button>`;
     fab.innerHTML = S.fabMini
-      ? `${chip('max', '⋯', '', 'min', 'Show Fleet+ shortcuts')}<button class="fchip primary" data-fgo="overview">Fleet+${errs.length ? `<span class="ct">${errs.length}</span>` : ''}</button>`
-      : [chip('min', '–', '', 'min', 'Fewer buttons'),
-        chip('schedule', '▦', 'Week'),
-        chip('map', '🗺', 'Map'),
-        chip('issues', errs.length ? '⚠' : '✓', 'Issues', errs.length ? 'bad' : '', errs.length ? `${errs.length} mower(s) need attention` : 'Issues & stuck tracker', errs.length),
-        chip('orders', '📋', parks ? 'Orders' : 'Scheduler', '', parks ? `${parks} order(s) running` : 'Scheduler', parks),
-        chip('say', '🎤', 'Tell the fleet', '', 'Speak an order'),
-        '<button class="fchip primary" data-fgo="overview">Fleet+</button>'].join('');
+      ? `${C2('max', '⋯ Fleet+ shortcuts', 'min', 'Show the Fleet+ shortcut buttons')}${C2('overview', `Open Fleet+${errs.length ? `<span class="ct">${errs.length}</span>` : ''}`, 'primary')}`
+      : [`<div class="fcap">Fleet+ shortcuts<button data-fgo="min" title="Tuck these away (one button)">hide</button></div>`,
+        C2('schedule', '▦ This week’s mowing', '', 'Every mower’s week, with your orders'),
+        C2('map', '🗺 Fleet map', '', 'All maps with mowers and stuck spots'),
+        C2('orders', parks ? `📋 Orders <span class="sub">${parks} running</span>` : '📋 Park or mow…', '', parks ? `${parks} order(s) running now` : 'Make a park, mow or irrigation order'),
+        C2('say', '🎤 Say an order', '', 'Speak it: “park all mowers 3-6am tonight for irrigation”'),
+        C2('issues', errs.length ? `⚠ ${errs.length} mower${errs.length > 1 ? 's' : ''} need${errs.length > 1 ? '' : 's'} help` : '✓ No mower problems', errs.length ? 'bad' : '', 'Issues and the stuck tracker'),
+        C2('overview', 'Open Fleet+', 'primary', 'Everything: overview, scheduler, map, issues')].join('');
+    const st0p = $('#stack'); if (st0p) st0p.style.display = (!S.fabMini && isPhone()) ? 'none' : ''; // on phones the issues chip already says it
     const st0 = $('#stack'); if (st0) st0.style.bottom = (fab.offsetHeight || 44) + 26 + 'px';
     if (!fleet || !feat('stack') || app.classList.contains('open')) { el.innerHTML = ''; return; }
     const cards = [];

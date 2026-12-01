@@ -1,5 +1,9 @@
 # Fleet+ release notes
 
+## 0.11.1 — 2026-12-01 (beta)
+- **Shortcut chips say what they do:** a “Fleet+ shortcuts” caption, then “▦ This week’s mowing”, “🗺 Fleet map”, “📋 Park or mow…” (or “Orders · 2 running”), “🎤 Say an order”, “⚠ 1 mower needs help” (red) / “✓ No mower problems”, and “Open Fleet+”. Labels show on phones too, stacked so the most-used are nearest your thumb. **hide** tucks them into one button. On phones, the separate error cards hide while the shortcuts are open, since the red chip already says it.
+- **🔴 Back to Kress** floating button on every Fleet+ screen (bottom left; above the tab bar on phones), with the Kress site's own icon, or ← if the site has none.
+
 ## 0.11.0 — 2026-12-01 (beta): the tour
 - **🧭 Click-through tour** of the real screens with a spotlight on each one, on desktop and phone: naming zones first, then Overview, Scheduler, 🎤 voice, 💧 irrigation lockout, ⏸ mower pause, Map, stuck tracker, Week, maintenance log, Settings. It runs the first time Fleet+ opens; replay it from ⚙ Settings → 🧭 Take the tour (phone: More → 🧭). “Start naming now” jumps straight into the zone walkthrough.
 - On phones, **Zone names** is first in More.

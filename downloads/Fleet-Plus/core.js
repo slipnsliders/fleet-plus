@@ -15,7 +15,7 @@
  */
 (function (G) {
   'use strict';
-  const VERSION = '0.11.0';
+  const VERSION = '0.11.1';
   const DAY = 86400000;
   const LOOKAHEAD_DAYS = 6; // weekly slots: only touch a slot's next occurrence
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -1135,10 +1135,14 @@
 
   // Shown once after each update (✨ What's new). Newest first. Plain language, like the Club Kit.
   const WHATS_NEW = {
+    '0.11.1': [
+      '🟢 Fleet+ shortcuts on Kress pages now say what each one does, and there’s a red <b>Back to Kress</b> button on every Fleet+ screen.',
+    ],
     '0.11.0': [
       '🧭 <b>Take the tour</b>: a one-minute click-through of every screen, on phone and computer. It opens the first time you use Fleet+; replay it from ⚙ Settings (phone: More).',
       '🏷 <b>Name your zones first</b>: the tour starts there, and on a phone <b>Zone names</b> is now at the top of More.',
-      '🟢 <b>Shortcut chips on Kress pages</b>: 🎤 Tell the fleet, Scheduler, Issues (with a count), Map, Week and Fleet+, at the bottom right of every Kress Fleet page. Tap – to shrink them back to one button.',
+      '🟢 <b>Fleet+ shortcuts on every Kress page</b> (bottom right), each saying what it does: “⚠ 1 mower needs help”, “🎤 Say an order”, “📋 Park or mow…”, “🗺 Fleet map”, “▦ This week’s mowing”, “Open Fleet+”. Tap <b>hide</b> to tuck them into one button.',
+      '🔴 <b>Back to Kress</b>: a red button at the bottom left of every Fleet+ screen takes you straight back to the Kress page you were on.',
       '📍 <b>Stuck tracker map</b> is now first on Issues: bigger, zoomed to where it happened, numbered pins, and a tab for each map.',
       '↕ Fixed: on phones (and the Issues page on computers) you couldn’t scroll to the bottom of some screens.',
     ],
